@@ -4,14 +4,16 @@
 //   * pebbles and small stones across open ground, a few per clump;
 //   * rocky and open stretches of coast (rocky sections hold medium rocks and tide-line stones, the rest stays clean sand);
 //   * formations on steep and high ground, and rocky mounds where the terrain bulges (landDetail in islands.ts);
-//   * a ring of buttress rocks around every cave mouth and cliff, leaving the front open to walk in.
+//   * a ring of buttress rocks around every cave mouth and cliff, leaving the front open to walk in;
+//   * crags: a few tall tors (small rocky mountains, 7-17 m) on the high ground, ringed by their own fallen boulders.
 // Rocks sit partly embedded in the ground. Only the bigger ones are solid; stones never block a walker.
 
 import { groundY, hash, islandRel, landDetail, noise2, shoreRadius, type IslandDef } from './islands.js';
 import type { Path, Settlement } from './settlements.js';
 import type { Poi } from './island-pois.js';
 
-export type RockClass = 'pebble' | 'stone' | 'rock' | 'boulder';
+/** `crag`: a small rocky mountain, a tor several metres high that stands out of the hills (Update 04). */
+export type RockClass = 'pebble' | 'stone' | 'rock' | 'boulder' | 'crag';
 
 export interface Rock {
   /** World position of the rock's centre on the ground. */
@@ -84,14 +86,14 @@ function free(c: Ctx, x: number, z: number, r: number, opts: { solid: boolean; a
   return true;
 }
 
-function add(c: Ctx, x: number, z: number, r: number, key: number, opts: { solid?: boolean; stretch?: number; allowPoi?: boolean; minY?: number } = {}): Rock | null {
+function add(c: Ctx, x: number, z: number, r: number, key: number, opts: { solid?: boolean; stretch?: number; allowPoi?: boolean; minY?: number; cls?: RockClass } = {}): Rock | null {
   if (c.out.length >= c.cap) return null;
-  const cls = classOf(r);
+  const cls = opts.cls ?? classOf(r);
   const solid = opts.solid ?? (r >= 0.85);
   if (!free(c, x, z, r, { solid, allowPoi: opts.allowPoi, minY: opts.minY })) return null;
   const s = c.def.seed;
   const y = groundY(x, z);
-  const squash = (cls === 'boulder' ? 0.78 : cls === 'rock' ? 0.7 : 0.55) + hash(key, 3, s) * 0.2;
+  const squash = (cls === 'crag' ? 1.0 : cls === 'boulder' ? 0.78 : cls === 'rock' ? 0.7 : 0.55) + hash(key, 3, s) * 0.2;
   const rock: Rock = {
     x, z, y, r, h: Math.max(0.12, r * squash * (opts.stretch ?? 1)),
     yaw: hash(key, 4, s) * TAU, tone: hash(key, 5, s), shape: Math.floor(hash(key, 6, s) * 3), cls, solid,
@@ -118,6 +120,30 @@ export function scatterRocks(def: IslandDef, settlements: Settlement[], paths: P
   const area = (def.radius * def.radius) / (130 * 130);
   const c: Ctx = { def, settlements, paths, pois, out: [], cap: Math.round(520 * Math.min(1.6, area)) };
   const pt = (a: number, rel: number): { x: number; z: number } => ({ x: def.x + Math.cos(a) * shoreRadius(def, a) * rel, z: def.z + Math.sin(a) * shoreRadius(def, a) * rel });
+
+  // 0. Crags: small rocky mountains on the high, open ground, well away from the villages, trails and sites. Each is a
+  //    tall tor (one solid rock, `stretch` makes it 1.3-2.1x as high as it is wide) with a skirt of fallen boulders.
+  const wantCrags = Math.max(2, Math.round(def.radius / 70));
+  let crags = 0;
+  for (let k = 0; k < 400 && crags < wantCrags; k++) {
+    const a = hash(k, 690, s) * TAU, rel = 0.18 + 0.55 * Math.sqrt(hash(k, 691, s));
+    const q = pt(a, rel);
+    const y = groundY(q.x, q.z);
+    if (y < def.peak * 0.45 || slopeAt(q.x, q.z, 3) > 0.32) continue;
+    const r = 3.6 + hash(k, 692, s) * 3.4;
+    // Keep a wide berth: nothing of the village, trails or sites within the crag and its boulder skirt.
+    if (!free(c, q.x, q.z, r + 6, { solid: true })) continue;
+    if (c.out.some(o => o.cls === 'crag' && Math.hypot(o.x - q.x, o.z - q.z) < 60)) continue;
+    const main = add(c, q.x, q.z, r, 6000 + k, { solid: true, cls: 'crag', stretch: 1.3 + hash(k, 693, s) * 0.8 });
+    if (!main) continue;
+    crags++;
+    const n = 5 + Math.floor(hash(k, 694, s) * 5);
+    for (let i = 0; i < n; i++) {
+      const aa = hash(k, 695 + i, s) * TAU, d = r * (1.05 + hash(k, 705 + i, s) * 0.9);
+      const rr = r * (0.18 + hash(k, 715 + i, s) * 0.32);
+      clump(c, q.x + Math.cos(aa) * d, q.z + Math.sin(aa) * d, rr, 6100 + k * 16 + i, 1, rr >= 0.85);
+    }
+  }
 
   // 1. Caves and cliffs: buttress rocks round the mouth, leaving a corridor in front.
   for (const p of pois) {

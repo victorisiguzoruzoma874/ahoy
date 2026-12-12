@@ -38,7 +38,7 @@ const KEYS: KeyDef[] = [
   // Golden hour: the light warms and drops before the sky turns; long shadows over the grass.
   { t: 0.73, zenith: '#2f5596', mid: '#a7a6c8', horizon: '#f3cf9e', sun: '#fff0cc', light: '#ffd09a', lightI: 2.35, hemiSky: '#e3dcec', hemiGround: '#7a6448', hemiI: 1.58, fill: '#b9cfe8', fillI: 0.5, deep: '#0d4462', shallow: '#1f8494', cloudLit: '#ffe2bc', cloudShade: '#9c90a6', stars: 0 },
   // Warm sunset: orange horizon, pink and violet sky, orange key light, violet-tinted shade (Update 04 reference).
-  { t: 0.764, zenith: '#24336a', mid: '#a5638f', horizon: '#f79a62', sun: '#fff0c8', light: '#ffb47a', lightI: 2.2, hemiSky: '#cbbcdf', hemiGround: '#6e5446', hemiI: 1.55, fill: '#a9b4e0', fillI: 0.5, deep: '#0d3a57', shallow: '#1f7f8f', cloudLit: '#ffc29a', cloudShade: '#7a5684', stars: 0 },
+  { t: 0.764, zenith: '#2a4479', mid: '#b27d8c', horizon: '#f5a26c', sun: '#fff0c8', light: '#ffbe86', lightI: 2.3, hemiSky: '#d6cfe2', hemiGround: '#72604c', hemiI: 1.6, fill: '#b0bfe0', fillI: 0.52, deep: '#0d3a57', shallow: '#1f7f8f', cloudLit: '#ffcaa0', cloudShade: '#806a86', stars: 0 },
   { t: 0.81, zenith: '#18234e', mid: '#5c3f74', horizon: '#e07a5c', sun: '#ffc8a0', light: '#ff9a6a', lightI: 0.9, hemiSky: '#b6a8d8', hemiGround: '#3c3448', hemiI: 1.45, fill: '#8fa6d8', fillI: 0.4, deep: '#0b2c47', shallow: '#18586d', cloudLit: '#ff9e7a', cloudShade: '#4c3b5e', stars: 0.15 },
   { t: 0.85, zenith: '#0b1438', mid: '#28295c', horizon: '#544874', sun: '#ffb090', light: '#a8b4e6', lightI: 0.55, hemiSky: '#8290c8', hemiGround: '#262836', hemiI: 1.4, fill: '#7d99cc', fillI: 0.32, deep: '#081f33', shallow: '#123e55', cloudLit: '#6c5f86', cloudShade: '#262640', stars: 0.6 },
   { t: 0.9, ...NIGHT },

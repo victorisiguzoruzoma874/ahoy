@@ -19,6 +19,8 @@ import { windVector } from './islandlife';
 import { envModelsEnabled } from './env-models';
 import { GrassField } from './grass';
 import { LitterView } from './litter';
+import { ROCK_STYLES, realisticRock } from './rock-geometry';
+import { applySurfaceDetail } from './surface-detail';
 
 /** Grid spacing (m) of the terrain mesh per quality. */
 /** Terrain grid spacing (m). Same on every level (fairness): a coarser grid smoothed away cliffs, coves and paths. */
@@ -105,24 +107,9 @@ export function terrainColor(y: number, peak: number, slope: number, noise: numb
   return out;
 }
 
-/** A unit rock shape: the solid's vertices pushed in and out a little (deterministic from `seed`), so no two shapes read as a ball. */
-function rockGeometry(g: THREE.BufferGeometry, seed: number): THREE.BufferGeometry {
-  const src = g.index ? g.toNonIndexed() : g;
-  if (src !== g) g.dispose();
-  const pos = src.getAttribute('position');
-  const memo = new Map<string, number>();
-  const v = new THREE.Vector3();
-  for (let i = 0; i < pos.count; i++) {
-    v.fromBufferAttribute(pos, i);
-    const k = `${v.x.toFixed(3)},${v.y.toFixed(3)},${v.z.toFixed(3)}`;
-    let f = memo.get(k);
-    if (f === undefined) { f = 0.78 + 0.4 * noise2(v.x * 3.1 + seed, v.y * 3.1 + v.z * 2.3, seed); memo.set(k, f); }
-    v.multiplyScalar(f);
-    pos.setXYZ(i, v.x, Math.max(v.y, -0.55), v.z);   // flat-ish underside: it is half buried anyway
-  }
-  src.computeVertexNormals();
-  return src;
-}
+type RockTier = 'small' | 'rock' | 'boulder' | 'crag';
+/** Which shape set a rock is drawn with. */
+const rockTier = (r: Rock): RockTier => (r.cls === 'crag' ? 'crag' : r.cls === 'boulder' ? 'boulder' : r.cls === 'rock' ? 'rock' : 'small');
 
 /** True if (x, z) is closer, in shorelines, to `def` than to any other island (so its terrain mesh draws it). */
 export function ownedBy(def: IslandDef, x: number, z: number): boolean {
@@ -301,6 +288,8 @@ interface IslandView {
   decorMat: THREE.MeshStandardMaterial;
   /** The instanced rocks and stones of the layout (always shown) and their material. */
   rocks: THREE.Group;
+  /** The same rocks for an island seen from afar (built on first use): no pebbles or stones, simple shapes. */
+  rocksFar: THREE.Group | null;
   rockMat: THREE.MeshStandardMaterial;
 }
 
@@ -354,7 +343,21 @@ export class IslandLayer {
   private quality: Quality = 'medium';
   private built = false;
   /** Three angular, slightly lumpy rock shapes shared by every island (unit radius; instances scale them). */
-  private rockShapes: THREE.BufferGeometry[] = [rockGeometry(new THREE.IcosahedronGeometry(1, 0), 11), rockGeometry(new THREE.DodecahedronGeometry(1, 0), 23), rockGeometry(new THREE.IcosahedronGeometry(1, 1), 37)];
+  /**
+   * Rock shapes by size tier (pebbles and stones, rocks, boulders, crags), three fractured, weathered variants each
+   * (world/rock-geometry.ts). Built once and shared by every island.
+   */
+  private rockShapes: Record<RockTier, THREE.BufferGeometry[]> = {
+    small: [11, 23, 37].map(sd => realisticRock(sd, ROCK_STYLES.pebble)),
+    rock: [41, 53, 67].map(sd => realisticRock(sd, ROCK_STYLES.rock)),
+    boulder: [71, 83, 97].map(sd => realisticRock(sd, ROCK_STYLES.boulder)),
+    crag: [101, 113, 127].map(sd => realisticRock(sd, ROCK_STYLES.crag)),
+  };
+  /** Distant islands: one simple shape set for rocks and boulders, a lighter crag (silhouettes only at that range). */
+  private rockShapesFar: Record<RockTier, THREE.BufferGeometry[]> = (() => {
+    const simple = [11, 23, 37].map(sd => realisticRock(sd + 500, ROCK_STYLES.pebble));
+    return { small: [], rock: simple, boulder: simple, crag: [101, 113, 127].map(sd => realisticRock(sd, { ...ROCK_STYLES.crag, detail: 2 })) };
+  })();
   private lights: LightPool | null = null;
   /** Bumped on every rebuild so a model that finishes loading for an old set of views is dropped. */
   private generation = 0;
@@ -392,6 +395,7 @@ export class IslandLayer {
     v.foam.geometry.dispose(); (v.foam.material as THREE.Material).dispose();
     for (const e of v.extras) if (e instanceof THREE.InstancedMesh) e.dispose();
     v.rocks.traverse(o => { if (o instanceof THREE.InstancedMesh) o.dispose(); });
+    v.rocksFar?.traverse(o => { if (o instanceof THREE.InstancedMesh) o.dispose(); });
     v.rockMat.dispose();
     v.forest.dispose();
     v.settle.dispose();
@@ -411,6 +415,7 @@ export class IslandLayer {
     group.name = `island:${def.id}`;
 
     const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0 });
+    applySurfaceDetail(terrainMat, 'ground', this.quality);
     const terrain = new THREE.Mesh(buildTerrain(def, TERRAIN_STEP[this.quality]), terrainMat);
     terrain.receiveShadow = true;
     terrain.userData.skipAutoShadow = true;
@@ -421,7 +426,8 @@ export class IslandLayer {
     group.add(shallows, foam);
 
     const extras: THREE.Object3D[] = [];
-    const rockMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, metalness: 0, flatShading: true });
+    const rockMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.95, metalness: 0, vertexColors: true });
+    applySurfaceDetail(rockMat, 'rock', this.quality);
     const rocks = this.rockInstances(def, rockMat);
     group.add(rocks);
 
@@ -445,7 +451,7 @@ export class IslandLayer {
     group.add(forest.group, settle.group, pois.group, night.group, fx.group, grass.group, litter.group);
 
     this.scene.add(group);
-    return { def, group, terrain, grass, litter, extras, forest, settle, foam, shallows, quality: this.quality, fx, night, pois, terrainMat, decorMat, rocks, rockMat };
+    return { def, group, terrain, grass, litter, extras, forest, settle, foam, shallows, quality: this.quality, fx, night, pois, terrainMat, decorMat, rocks, rocksFar: null, rockMat };
   }
 
   /**
@@ -453,14 +459,16 @@ export class IslandLayer {
    * meshes, three shapes per island: a handful of draw calls however many stones there are. Drawn over the procedural
    * terrain AND over a Blender model, because the layout (not the model) decides where the solid ones stand.
    */
-  private rockInstances(def: IslandDef, mat: THREE.MeshStandardMaterial): THREE.Group {
+  private rockInstances(def: IslandDef, mat: THREE.MeshStandardMaterial, far = false): THREE.Group {
     const g = new THREE.Group();
-    g.name = `rocks:${def.id}`;
+    g.name = far ? `rocks-far:${def.id}` : `rocks:${def.id}`;
+    const shapes = far ? this.rockShapesFar : this.rockShapes;
     const rocks = islandLayout(def).rocks;
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), p = new THREE.Vector3(), sc = new THREE.Vector3(), c = new THREE.Color();
-    const light = new THREE.Color('#aaa294'), dark = new THREE.Color('#5d564e'), moss = new THREE.Color('#6a7f4c');
-    this.rockShapes.forEach((geo, shape) => {
-      const mine = rocks.filter(r => r.shape === shape);
+    // The shapes carry their own crevice shading and lichen, so the tones are a little lighter than the old flat rocks.
+    const light = new THREE.Color('#b8b0a2'), dark = new THREE.Color('#6a635a'), moss = new THREE.Color('#6a7f4c');
+    for (const tier of Object.keys(shapes) as RockTier[]) shapes[tier].forEach((geo, shape) => {
+      const mine = rocks.filter(r => r.shape === shape && rockTier(r) === tier);
       if (!mine.length) return;
       const im = new THREE.InstancedMesh(geo, mat, mine.length);
       mine.forEach((r: Rock, i) => {
@@ -477,7 +485,9 @@ export class IslandLayer {
       });
       im.instanceMatrix.needsUpdate = true;
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
-      im.frustumCulled = false; im.userData.skipAutoShadow = true;
+      im.computeBoundingSphere(); im.frustumCulled = true; im.userData.skipAutoShadow = true;
+      // Boulders and crags cast shadows (the long sunset shadows across the grass); the small ones are not worth it.
+      im.castShadow = !far && (tier === 'boulder' || tier === 'crag'); im.receiveShadow = true;
       g.add(im);
     });
     return g;
@@ -535,6 +545,13 @@ export class IslandLayer {
       // Islands seen from well off their shore draw the low-detail tree models (hysteresis so it never flickers).
       const off = camDist - v.def.radius * 1.15;
       if (off > FOREST_FAR + 30) v.forest.setFar(true); else if (off < FOREST_FAR - 30) v.forest.setFar(false);
+      // Rocks follow the same switch: pebbles and stones vanish (sub-pixel there), the rest take simple shapes.
+      if (off > FOREST_FAR + 30 && !v.rocks.userData.far) {
+        if (!v.rocksFar) { v.rocksFar = this.rockInstances(v.def, v.rockMat, true); v.rocks.parent?.add(v.rocksFar); }
+        v.rocks.visible = false; v.rocksFar.visible = true; v.rocks.userData.far = true;
+      } else if (off < FOREST_FAR - 30 && v.rocks.userData.far) {
+        v.rocks.visible = true; if (v.rocksFar) v.rocksFar.visible = false; v.rocks.userData.far = false;
+      }
       const w = v.fx.update(t, dt, focus, sky, flash, close);
       const wv = windVector(w.windDirection);
       v.settle.update(t, dt, focus, sky.daylight, { sky, wind: { x: wv.x, z: wv.z, strength: w.wind } });
@@ -547,7 +564,7 @@ export class IslandLayer {
   dispose(): void {
     for (const v of this.views.values()) this.disposeView(v);
     this.views.clear();
-    for (const g of this.rockShapes) g.dispose();
+    for (const set of [this.rockShapes, this.rockShapesFar]) for (const g of new Set(Object.values(set).flat())) g.dispose();
     this.lights?.dispose(); this.lights = null;
   }
 }

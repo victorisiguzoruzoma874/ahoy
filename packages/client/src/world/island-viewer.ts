@@ -1,11 +1,11 @@
 // Island viewer (?island=saltborn_cay): one island drawn by the real IslandLayer (terrain or Blender model, forest,
 // village, weather, night life) over a flat sea, to check environment models without sailing there.
-//   ?island=<id>&quality=low|medium|high&view=sea|beach|village|peak|top&time=0..1&storm=0..3&models=0|1&animal=<species>
+//   ?island=<id>&quality=low|medium|high&view=sea|beach|village|crag|peak|top&time=0..1&storm=0..3&models=0|1&animal=<species>
 // animal=<species> stands the camera next to the first animal of that species (the world clock is frozen so it stays put).
 // models=0 turns the Blender island / tree / building models off, to compare with the code-built island.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { ISLANDS, animalAt, composeAtmosphere, groundY, islandHomes, villageOf } from '@ahoy/shared';
+import { ISLANDS, animalAt, composeAtmosphere, groundY, islandHomes, islandLayout, villageOf } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import { IslandLayer } from './islands';
 import { setEnvModelsEnabled } from './env-models';
@@ -69,6 +69,12 @@ export function createIslandViewer(): void {
     const dx = vx - def.x, dz = vz - def.z, l = Math.hypot(dx, dz) || 1;
     camera.position.copy(at(vx + (dx / l) * 34 + (dz / l) * 14, vz + (dz / l) * 34 - (dx / l) * 14, 11));
     controls.target.copy(at(vx, vz, 2.5));
+  } else if (view === 'crag') {
+    // Close to the island's first crag (a small rocky mountain), looking at it across the grass from 3x its height.
+    const c = islandLayout(def).rocks.find(r => r.cls === 'crag') ?? { x: def.x, z: def.z, y: 0, h: 8, r: 4 };
+    const a = Math.atan2(c.z - def.z, c.x - def.x) + Number(params.get('side') ?? 0.6);
+    camera.position.copy(at(c.x + Math.cos(a) * c.h * 2.4, c.z + Math.sin(a) * c.h * 2.4, 1.9));
+    controls.target.copy(at(c.x, c.z, c.h * 0.45));
   } else if (view === 'peak') { camera.position.copy(at(def.x + 4, def.z + 4, 5)); controls.target.copy(at(vx, vz, 2)); }
   else { camera.position.set(def.x + R * 1.55, R * 0.42, def.z + R * 1.3); controls.target.set(def.x, def.peak * 0.3, def.z); }
   const look = params.get('animal');

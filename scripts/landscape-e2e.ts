@@ -31,7 +31,9 @@ if (process.argv.includes('--fixture-server')) {
     try {
       if (u.pathname === '/ashore') {
         const s = ship()!, c = me()!;
-        s.x = q('x'); s.z = q('z'); s.speed = 0; s.sail = 0;
+        // The ship waits at anchor off the shore (sx, sz) if given: left on dry land it would run aground and sink.
+        const sx = u.searchParams.has('sx') ? q('sx') : q('x'), sz = u.searchParams.has('sz') ? q('sz') : q('z');
+        s.x = sx; s.z = sz; s.speed = 0; s.sail = 0;
         if (!game.world.swimmers.has(c.playerId)) jumpOverboard(game.world, s, c, { x: q('x'), z: q('z') });
         const sw = game.world.swimmers.get(c.playerId)!;
         sw.state.x = q('x'); sw.state.z = q('z'); sw.ashore = true; sw.dir = { x: 0, z: 0 };
@@ -196,7 +198,10 @@ async function main() {
     const times = opt('times', '0.5,0.764').split(',').map(Number);
     const setTime = (tod: number) => page.evaluate(`(window.__ahoyAtmo?.set?.({ tod: ${tod}, weather: 'clear', instant: true }), true)`);
     /** Frame stats from the renderer (triangles, draw calls) and the client's FPS, if exposed. */
-    const stats = () => page.evaluate(`(() => { const r = window.__ahoyRenderer; const i = r?.info?.render; return { tris: i?.triangles ?? null, calls: i?.calls ?? null }; })()`);
+    // Sum every pass of one whole frame (main view, shadows, post): three resets the counters per render() otherwise.
+    const stats = () => page.evaluate(`new Promise(res => { const r = window.__ahoyRenderer; if (!r) return res({ tris: null, calls: null });
+      r.info.autoReset = false; r.info.reset();
+      requestAnimationFrame(() => requestAnimationFrame(() => { const i = r.info.render; const o = { tris: i.triangles, calls: i.calls }; r.info.autoReset = true; res(o); })); })`);
     const walk = async (tx: number, tz: number, within: number, maxMs: number) => {
       const end = Date.now() + maxMs;
       while (Date.now() < end) {
@@ -216,7 +221,8 @@ async function main() {
       const v = isl.village ?? { x: isl.x, z: isl.z };
       const ang = Math.atan2(v.z - isl.z, v.x - isl.x);
       const sx = isl.x + Math.cos(ang) * isl.radius * 0.62, sz = isl.z + Math.sin(ang) * isl.radius * 0.62;
-      await ctl(`/ashore?x=${sx}&z=${sz}`);
+      const anchor = { x: isl.x + Math.cos(ang) * isl.radius * 1.7, z: isl.z + Math.sin(ang) * isl.radius * 1.7 };
+      await ctl(`/ashore?x=${sx}&z=${sz}&sx=${anchor.x}&sz=${anchor.z}`);
       await delay(2500);
       const p0 = await ctl('/where');
       const far = { x: isl.x - Math.cos(ang) * isl.radius * 0.4, z: isl.z - Math.sin(ang) * isl.radius * 0.4 };

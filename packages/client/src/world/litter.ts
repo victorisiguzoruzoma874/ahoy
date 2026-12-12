@@ -24,9 +24,15 @@ const sm = (a: number, b: number, v: number): number => { const t = Math.max(0, 
 
 // ───────── Shapes (unit size, built once) ─────────
 
+/** Vertex colours are linear in three.js: the shades below are written as sRGB (what they look like) and converted. */
+const lin = (v: number): number => {
+  const c = Math.max(0, Math.min(1, v));
+  return c < 0.04045 ? c * 0.0773993808 : Math.pow(c * 0.9478672986 + 0.0521327014, 2.4);
+};
+
 function colored(g: THREE.BufferGeometry, fn: (y: number, x: number, z: number) => [number, number, number]): THREE.BufferGeometry {
   const p = g.getAttribute('position'), c = new Float32Array(p.count * 3);
-  for (let i = 0; i < p.count; i++) { const [r, gg, b] = fn(p.getY(i), p.getX(i), p.getZ(i)); c[i * 3] = r; c[i * 3 + 1] = gg; c[i * 3 + 2] = b; }
+  for (let i = 0; i < p.count; i++) { const [r, gg, b] = fn(p.getY(i), p.getX(i), p.getZ(i)); c[i * 3] = lin(r); c[i * 3 + 1] = lin(gg); c[i * 3 + 2] = lin(b); }
   g.setAttribute('color', new THREE.BufferAttribute(c, 3));
   return g;
 }
@@ -47,7 +53,7 @@ function fernGeometry(): THREE.BufferGeometry {
       const shade = 0.55 + 0.4 * t;
       for (const side of [-1, 0, 1]) {
         pos.push(dx * r + px * w * side, y + (side === 0 ? 0.025 : 0), dz * r + pz * w * side);
-        col.push(0.33 * shade, 0.55 * shade, 0.22 * shade);
+        col.push(lin(0.33 * shade), lin(0.55 * shade), lin(0.22 * shade));
       }
     }
     for (let s = 0; s < SEG; s++) {
@@ -123,13 +129,13 @@ function stoneGeometry(): THREE.BufferGeometry {
 
 /** Leaf litter: a flat, ragged patch (fan of triangles) a few cm above the ground, brown and rust. Unit radius. */
 function leavesGeometry(): THREE.BufferGeometry {
-  const pos: number[] = [0, 0.03, 0], col: number[] = [0.42, 0.3, 0.16], idx: number[] = [];
+  const pos: number[] = [0, 0.03, 0], col: number[] = [lin(0.42), lin(0.3), lin(0.16)], idx: number[] = [];
   const N = 14;
   for (let i = 0; i < N; i++) {
     const a = (i / N) * Math.PI * 2, r = 0.6 + 0.4 * hash(i, 1, 21);
     pos.push(Math.cos(a) * r, 0.02, Math.sin(a) * r);
     const t = hash(i, 2, 21);
-    col.push(0.45 + t * 0.15, 0.3 + t * 0.06, 0.14);
+    col.push(lin(0.45 + t * 0.15), lin(0.3 + t * 0.06), lin(0.14));
     idx.push(0, 1 + ((i + 1) % N), 1 + i);
   }
   const g = new THREE.BufferGeometry();

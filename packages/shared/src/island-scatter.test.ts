@@ -78,6 +78,25 @@ describe('rocks', () => {
       expect(rocks.filter(r => r.solid).length).toBeLessThan(rocks.length * 0.4);   // small decorative stones never obstruct
     }
   });
+  it('stand as crags (small rocky mountains) on the high ground, well clear of villages, trails and sites', () => {
+    for (const d of ISLANDS) {
+      const lay = islandLayout(d);
+      const crags = lay.rocks.filter(r => r.cls === 'crag');
+      expect(crags.length, d.id).toBeGreaterThanOrEqual(2);
+      for (const c of crags) {
+        expect(c.solid).toBe(true);
+        expect(c.h, `${d.id} crag height`).toBeGreaterThan(6);
+        expect(c.h).toBeGreaterThan(c.r * 1.2);
+        expect(c.y).toBeGreaterThan(d.peak * 0.45);
+        for (const s of lay.settlements) expect(Math.hypot(c.x - s.x, c.z - s.z), `${d.id} crag vs ${s.id}`).toBeGreaterThan(s.radius + c.r);
+        for (const p of lay.paths) for (const q of p.points) expect(Math.hypot(c.x - q.x, c.z - q.z), `${d.id} crag vs trail`).toBeGreaterThan(c.r + 2);
+        for (const p of lay.pois) if (p.kind !== 'cave' && p.kind !== 'cliff') expect(Math.hypot(c.x - p.x, c.z - p.z), `${d.id} crag vs ${p.id}`).toBeGreaterThan(p.radius);
+        for (const o of crags) if (o !== c) expect(Math.hypot(c.x - o.x, c.z - o.z)).toBeGreaterThan(55);
+        // Fallen boulders round its foot.
+        expect(lay.rocks.filter(r => r !== c && Math.hypot(r.x - c.x, r.z - c.z) < c.r * 2.2).length, `${d.id} crag skirt`).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
   it('gather round cave mouths and cliffs but leave the front open', () => {
     let seen = 0;
     for (const d of ISLANDS) {
