@@ -9,7 +9,10 @@ import { islandLayout, type IslandDef, type Tree, type TreeKind } from '@ahoy/sh
 import type { Quality } from '../state/store';
 import { hashStr } from './mesher';
 import { applyWindSway, type WindUniforms } from './islandweather';
-import { loadTreeModels, treeModelsNow, type TreeModel, type TreeModels, type TreeTier } from './env-models';
+import { canLoadModels, treeModelsNow, type TreeModel, type TreeModels, type TreeTier } from './env-models';
+import { FRUIT_CHANCE, isRealistic, realisticTreeModels } from './tree-models';
+import { leafTexture } from './tree-textures';
+import { applySurfaceDetail } from './surface-detail';
 
 /** Fraction of the layout's trees drawn per quality (the choice is deterministic per tree, so it never flickers). */
 /** Same on every quality level: graphics quality only changes how things are drawn, never what is in the world (fairness). Trunks are solid on the server, so every client must see every tree; only mesh detail varies. */
@@ -68,6 +71,13 @@ function pineGeometry(): THREE.BufferGeometry {
   return out;
 }
 
+/** Foliage tints of the realistic trees: lighter than the code-built shapes (the leaf pictures and the canopy shading darken them). */
+const REAL_GREENS = {
+  palm: ['#6aae4a', '#78ba52', '#5c9e44', '#86c05a'],
+  broadleaf: ['#68a64a', '#74b252', '#82b856', '#5c9444', '#8dba52'],
+  pine: ['#5f9d64', '#6aa972', '#548f5e', '#74b07a'],
+  bush: ['#78ac4e', '#86b858', '#6c9e46', '#94bc58'],
+};
 const GREENS = {
   palm: ['#3f8a3c', '#4a9a44', '#357a38', '#58a24a'],
   broadleaf: ['#3c7a35', '#4b8a3a', '#5a9a3e', '#336a34', '#6a9a3c'],
@@ -90,6 +100,11 @@ export interface ForestView {
    * for an island seen from afar. No effect on low quality (already the low tier) or with the code-built shapes.
    */
   setFar(far: boolean): void;
+  /**
+   * Where the camera is (world metres): the realistic trees near it are drawn in full detail, farther ones lighter (cheap to
+   * call every frame; the sets are rebuilt only after the viewer has moved a few metres). No effect on the other tree sets.
+   */
+  setViewer(x: number, z: number): void;
   dispose(): void;
 }
 
@@ -109,9 +124,61 @@ interface ForestMaterials {
   /** Trunks of the Blender models: white, coloured by the model's own vertex colours. */
   modelTrunk: THREE.MeshStandardMaterial;
   leaves: Record<TreeKind, THREE.MeshStandardMaterial>;
+  /** The realistic trees: furrowed bark (palms: ringed), and fruit. */
+  bark: Record<TreeKind, THREE.MeshStandardMaterial>;
+  fruit: THREE.MeshStandardMaterial;
+  /** True while the realistic tree models are shown (leaf pictures, bark shader, fruit, brighter tints). */
+  realistic: boolean;
 }
 
 const geoTriangles = (g: THREE.BufferGeometry): number => (g.getIndex() ? g.getIndex()!.count : g.getAttribute('position').count) / 3;
+
+/** Materials of one forest: foliage (swaying), trunks (plain, and the realistic furrowed bark), fruit. */
+function makeForestMaterials(quality: Quality, wind?: WindUniforms): { fm: ForestMaterials; mats: THREE.MeshStandardMaterial[]; owned: { dispose(): void }[] } {
+  const owned: { dispose(): void }[] = [];
+  const mats: THREE.MeshStandardMaterial[] = [];
+  // Every foliage material sways with the island wind (instanced vertex shader); trunks too, a little.
+  const track = (m: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial => { mats.push(m); if (wind) applyWindSway(m, wind); owned.push(m); return m; };
+  // Leaf cards are lit as part of the crown: the back of a card keeps the front's normal (which points away from the crown's
+  // middle) instead of flipping, so the underside of a canopy is shaded softly rather than going black.
+  const leafMat = (side: THREE.Side = THREE.FrontSide) => {
+    const m = track(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, side }));
+    const prevKey = m.customProgramCacheKey.bind(m), prev = m.onBeforeCompile;
+    m.customProgramCacheKey = () => `${prevKey()}|leafnoflip`;
+    m.onBeforeCompile = (shader, renderer) => {
+      prev.call(m, shader, renderer);
+      shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>', THREE.ShaderChunk.normal_fragment_begin.replace('gl_FrontFacing ? 1.0 : - 1.0', '1.0'));
+    };
+    return m;
+  };
+  const fm: ForestMaterials = {
+    trunk: track(new THREE.MeshStandardMaterial({ color: '#7a5a3a', roughness: 1 })),
+    modelTrunk: track(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, vertexColors: true })),
+    leaves: { palm: leafMat(THREE.DoubleSide), broadleaf: leafMat(), pine: leafMat(), bush: leafMat() },
+    bark: {} as Record<TreeKind, THREE.MeshStandardMaterial>,
+    fruit: track(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.42, metalness: 0, vertexColors: true })),
+    realistic: false,
+  };
+  for (const k of ['palm', 'broadleaf', 'pine', 'bush'] as TreeKind[]) {
+    const m = track(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.96, vertexColors: true }));
+    applySurfaceDetail(m, k === 'palm' ? 'ringbark' : 'bark', quality);
+    fm.bark[k] = m;
+  }
+  return { fm, mats, owned };
+}
+
+/** Set the leaf materials up for the models in use: vertex colours (models), leaf pictures and double sides (realistic). */
+function configureLeaves(fm: ForestMaterials, useModels: boolean, real: boolean): void {
+  fm.realistic = real;
+  for (const k of Object.keys(fm.leaves) as TreeKind[]) {
+    const lm = fm.leaves[k];
+    lm.vertexColors = useModels;
+    // Realistic leaves are pictures on cards: alpha-tested, seen from both sides. (The palm's leaflets are real geometry.)
+    lm.map = real ? leafTexture(k) : null; lm.alphaTest = real && lm.map ? 0.42 : 0;
+    lm.side = real || k === 'palm' ? THREE.DoubleSide : THREE.FrontSide;
+    lm.needsUpdate = true;
+  }
+}
 
 /** Build the forest of one island (island-local coordinates: the caller positions the group at the island centre). */
 export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniforms, models: TreeModels | null | undefined = treeModelsNow()): ForestView {
@@ -119,18 +186,11 @@ export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniform
   const counts = countByKind(trees);
   const group = new THREE.Group();
   group.name = `forest:${def.id}`;
-  const owned: { dispose(): void }[] = [];
-  const mats: THREE.MeshStandardMaterial[] = [];
-  // Every foliage material sways with the island wind (instanced vertex shader); trunks too, a little.
-  const track = (m: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial => { mats.push(m); if (wind) applyWindSway(m, wind); owned.push(m); return m; };
-  const leafMat = (side: THREE.Side = THREE.FrontSide) => track(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.9, side }));
-  const fm: ForestMaterials = {
-    trunk: track(new THREE.MeshStandardMaterial({ color: '#7a5a3a', roughness: 1 })),
-    modelTrunk: track(new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, vertexColors: true })),
-    leaves: { palm: leafMat(THREE.DoubleSide), broadleaf: leafMat(), pine: leafMat(), bush: leafMat() },
-  };
+  const { fm, mats, owned } = makeForestMaterials(quality, wind);
 
-  let current: { dispose(): void; triangles: number } | null = null;
+  type TreeSet = { dispose(): void; readonly triangles: number; update?(vx: number, vz: number): void };
+  let current: TreeSet | null = null;
+  let viewer: { x: number; z: number } | null = null, viewerAt: { x: number; z: number } | null = null;
   let farSet: { dispose(): void; triangles: number } | null = null;
   let loaded: TreeModels | null = null;
   let usesModels = false, disposed = false, far = false;
@@ -142,12 +202,13 @@ export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniform
     current?.dispose(); farSet?.dispose(); farSet = null;
     const useModels = !!m && (Object.keys(counts) as TreeKind[]).every(k => counts[k] === 0 || m[tier][k].length > 0);
     // Model leaves carry shading in their vertex colours; the code-built shapes have no colour attribute.
-    for (const k of Object.keys(fm.leaves) as TreeKind[]) { fm.leaves[k].vertexColors = useModels; fm.leaves[k].needsUpdate = true; }
-    current = useModels ? populateModels(near, def, trees, tier, fm, m!) : populateShapes(near, def, trees, quality, fm);
+    configureLeaves(fm, useModels, useModels && isRealistic(m));
+    current = useModels ? (isRealistic(m) ? populateLod(near, def, trees, fm, m, quality) : populateModels(near, def, trees, tier, fm, m!)) : populateShapes(near, def, trees, quality, fm);
     usesModels = useModels; loaded = useModels ? m : null;
+    if (viewer && current.update) { current.update(viewer.x, viewer.z); viewerAt = { ...viewer }; }
     apply();
   };
-  const farUsable = () => !!loaded && tier !== 'low' && (Object.keys(counts) as TreeKind[]).every(k => counts[k] === 0 || loaded!.low[k].length > 0);
+  const farUsable = () => !!loaded && (tier !== 'low' || isRealistic(loaded)) && (Object.keys(counts) as TreeKind[]).every(k => counts[k] === 0 || loaded!.low[k].length > 0);
   const apply = (): void => {
     const useFar = far && farUsable();
     if (useFar && !farSet) farSet = populateModels(distant, def, trees, 'low', fm, loaded!);
@@ -155,13 +216,24 @@ export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniform
   };
   show(models ?? null);
   // Models still loading (or never asked for): keep the shapes on screen and swap when the file arrives.
-  if (models === undefined) void loadTreeModels().then(m => { if (m && !disposed) show(m); });
+  // In a browser the realistic trees replace the shapes right away (built once, shared by every island); elsewhere (tests,
+  // the server) the shapes stay.
+  if (models === undefined && canLoadModels()) {
+    const id = setTimeout(() => { if (!disposed) show(realisticTreeModels()); }, 0);
+    owned.push({ dispose() { clearTimeout(id); } });
+  }
 
   return {
     group, counts, instances: trees.length, materials: mats,
     get usesModels() { return usesModels; },
     get triangles() { return (distant.visible ? farSet?.triangles : current?.triangles) ?? 0; },
     setFar(v: boolean) { if (v === far) return; far = v; apply(); },
+    setViewer(x: number, z: number) {
+      viewer = { x, z };
+      if (!current?.update || far) return;
+      if (viewerAt && Math.hypot(x - viewerAt.x, z - viewerAt.z) < 3) return;
+      viewerAt = { x, z }; current.update(x, z);
+    },
     dispose() { disposed = true; current?.dispose(); current = null; farSet?.dispose(); farSet = null; for (const d of owned) d.dispose(); group.removeFromParent(); },
   };
 }
@@ -179,8 +251,9 @@ const treeRot = (t: Tree, lean: number): THREE.Quaternion => {
   const yaw = hashStr(`${t.x},${t.z}`, 1) * Math.PI * 2;
   _e.set(lean, yaw, 0, 'YXZ'); return _q.setFromEuler(_e);
 };
-const treeTint = (k: TreeKind, t: Tree, im: THREE.InstancedMesh, i: number): void => {
-  _col.set(GREENS[k][Math.floor(hashStr(`${t.x},${t.z}`, 2) * GREENS[k].length) % GREENS[k].length]);
+const treeTint = (k: TreeKind, t: Tree, im: THREE.InstancedMesh, i: number, real = false): void => {
+  const pal = real ? REAL_GREENS[k] : GREENS[k];
+  _col.set(pal[Math.floor(hashStr(`${t.x},${t.z}`, 2) * pal.length) % pal.length]);
   _col.offsetHSL(0, 0, (hashStr(`${t.x},${t.z}`, 3) - 0.5) * 0.08);
   im.setColorAt(i, _col);
 };
@@ -207,19 +280,92 @@ function populateModels(group: THREE.Group, def: IslandDef, trees: readonly Tree
     variants.forEach((model, v) => {
       const list = mine.filter(t => treeVariant(t, variants.length) === v);
       if (!list.length) return;
-      const trunks = instanced(group, made, model.trunk, fm.modelTrunk, list.length);
+      const trunks = instanced(group, made, model.trunk, fm.realistic ? fm.bark[kind] : fm.modelTrunk, list.length);
       const leaves = instanced(group, made, model.leaves, fm.leaves[kind], list.length);
+      // Fruit: only on the trees that bear it (a stable pick per tree).
+      const bearing = model.fruit && fm.realistic ? list.filter(t => hashStr(`${t.x},${t.z}`, 6) < FRUIT_CHANCE[kind]) : [];
+      const fruit = bearing.length ? instanced(group, made, model.fruit!, fm.fruit, bearing.length) : null;
+      let fi = 0;
       list.forEach((t, i) => {
         const lean = kind === 'palm' ? (hashStr(`${t.x},${t.z}`, 4) - 0.5) * 0.45 * MODEL_PALM_LEAN : 0;
         treeRot(t, lean);
         _p.set(t.x - def.x, t.y - 0.1, t.z - def.z);
         _m.compose(_p, _q, _s.set(t.h * (t.w ?? 1), t.h, t.h * (t.w ?? 1)));
         trunks.setMatrixAt(i, _m); leaves.setMatrixAt(i, _m);
-        treeTint(kind, t, leaves, i);
+        if (fruit && fi < bearing.length && bearing[fi] === t) fruit.setMatrixAt(fi++, _m);
+        treeTint(kind, t, leaves, i, fm.realistic);
       });
     });
   }
   return finish(group, made, []);   // the geometries belong to the shared model cache
+}
+
+/** Metres from the viewer inside which a tree is drawn at full detail / at mid detail (beyond: the light tier), by quality. */
+export const LOD_RADII: Record<Quality, [number, number]> = { high: [24, 75], medium: [12, 48], low: [0, 24] };
+
+const treeMatrix = (def: IslandDef, kind: TreeKind, t: Tree, q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3()): THREE.Matrix4 => {
+  const lean = kind === 'palm' ? (hashStr(`${t.x},${t.z}`, 4) - 0.5) * 0.45 * MODEL_PALM_LEAN : 0;
+  const yaw = hashStr(`${t.x},${t.z}`, 1) * Math.PI * 2;
+  q.setFromEuler(new THREE.Euler(lean, yaw, 0, 'YXZ'));
+  p.set(t.x - def.x, t.y - 0.1, t.z - def.z);
+  return new THREE.Matrix4().compose(p, q, s.set(t.h * (t.w ?? 1), t.h, t.h * (t.w ?? 1)));
+};
+
+/**
+ * The realistic trees with distance detail: every tree exists in three tiers (full, mid, light) and is drawn in the one that
+ * matches its distance to the viewer, so the few trees you stand among are rich (branches, leaves, fruit) while the forest
+ * as a whole stays inside the triangle budget. `update(x, z)` reassigns the instances; nothing is rebuilt.
+ */
+function populateLod(group: THREE.Group, def: IslandDef, trees: readonly Tree[], fm: ForestMaterials, models: TreeModels, quality: Quality): { dispose(): void; readonly triangles: number; update(vx: number, vz: number): void } {
+  const made: THREE.InstancedMesh[] = [];
+  const [rFull, rMid] = LOD_RADII[quality], tiers = ['full', 'mid', 'low'] as const;
+  interface Group {
+    xs: number[]; zs: number[]; mats: THREE.Matrix4[]; tints: THREE.Color[]; bears: boolean[];
+    trunk: THREE.InstancedMesh[]; leaves: THREE.InstancedMesh[]; fruit: (THREE.InstancedMesh | null)[];
+  }
+  const groups: Group[] = [];
+  for (const kind of Object.keys(models.full) as TreeKind[]) {
+    const variants = models.full[kind];
+    if (!variants.length) continue;
+    const mine = trees.filter(t => t.kind === kind);
+    variants.forEach((_, v) => {
+      const list = mine.filter(t => treeVariant(t, variants.length) === v);
+      if (!list.length) return;
+      const g: Group = { xs: list.map(t => t.x), zs: list.map(t => t.z), mats: list.map(t => treeMatrix(def, kind, t)), tints: list.map(t => { _col.set(REAL_GREENS[kind][Math.floor(hashStr(`${t.x},${t.z}`, 2) * REAL_GREENS[kind].length) % REAL_GREENS[kind].length]); _col.offsetHSL(0, 0, (hashStr(`${t.x},${t.z}`, 3) - 0.5) * 0.08); return _col.clone(); }), bears: list.map(t => hashStr(`${t.x},${t.z}`, 6) < FRUIT_CHANCE[kind]), trunk: [], leaves: [], fruit: [] };
+      for (const tier of tiers) {
+        const model = models[tier][kind][v]!;
+        g.trunk.push(instanced(group, made, model.trunk, fm.bark[kind], list.length));
+        g.leaves.push(instanced(group, made, model.leaves, fm.leaves[kind], list.length));
+        g.fruit.push(model.fruit ? instanced(group, made, model.fruit, fm.fruit, g.bears.filter(Boolean).length) : null);
+        for (const o of [g.trunk[g.trunk.length - 1]!, g.leaves[g.leaves.length - 1]!, g.fruit[g.fruit.length - 1]]) if (o) { o.count = 0; o.frustumCulled = false; o.instanceMatrix.setUsage(THREE.DynamicDrawUsage); }
+        g.leaves[g.leaves.length - 1]!.setColorAt(0, g.tints[0]!);
+        g.leaves[g.leaves.length - 1]!.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+      }
+      groups.push(g);
+    });
+  }
+  let triangles = 0;
+  const r0 = rFull * rFull, r1 = rMid * rMid;
+  const update = (vx: number, vz: number): void => {
+    triangles = 0;
+    for (const g of groups) {
+      const n = [0, 0, 0], nf = [0, 0, 0];
+      for (let i = 0; i < g.xs.length; i++) {
+        const dx = g.xs[i]! - vx, dz = g.zs[i]! - vz, d2 = dx * dx + dz * dz, t = d2 < r0 ? 0 : d2 < r1 ? 1 : 2, k = n[t]!++;
+        g.trunk[t]!.setMatrixAt(k, g.mats[i]!); g.leaves[t]!.setMatrixAt(k, g.mats[i]!); g.leaves[t]!.setColorAt(k, g.tints[i]!);
+        const fr = g.fruit[t];
+        if (fr && g.bears[i]) fr.setMatrixAt(nf[t]!++, g.mats[i]!);
+      }
+      for (let t = 0; t < 3; t++) {
+        const tr = g.trunk[t]!, lv = g.leaves[t]!, fr = g.fruit[t];
+        tr.count = lv.count = n[t]!; tr.instanceMatrix.needsUpdate = lv.instanceMatrix.needsUpdate = true; lv.instanceColor!.needsUpdate = true;
+        triangles += (geoTriangles(tr.geometry) + geoTriangles(lv.geometry)) * n[t]!;
+        if (fr) { fr.count = nf[t]!; fr.instanceMatrix.needsUpdate = true; triangles += geoTriangles(fr.geometry) * nf[t]!; }
+      }
+    }
+  };
+  update(1e9, 1e9);   // until a viewer is known, everything is light
+  return { get triangles() { return triangles; }, update, dispose() { for (const o of made) { group.remove(o); o.dispose(); } } };
 }
 
 /** The code-built shapes: palms with a leaning trunk and a frond crown, broadleaf, pines and bushes. */
@@ -292,4 +438,17 @@ function populateShapes(group: THREE.Group, def: IslandDef, trees: readonly Tree
     });
   }
   return finish(group, made, geos);
+}
+
+/**
+ * A row of trees for judging the tree models up close (world/tree-lab.ts): the given trees drawn with the realistic models
+ * and the forest's own materials, without an island around them.
+ */
+export function buildTreeLab(trees: readonly Tree[], quality: Quality, tier: TreeTier = treeTier(quality), wind?: WindUniforms): { group: THREE.Group; dispose(): void } {
+  const { fm, owned } = makeForestMaterials(quality, wind);
+  const models = realisticTreeModels();
+  configureLeaves(fm, true, true);
+  const group = new THREE.Group();
+  const set = populateModels(group, { x: 0, z: 0 } as IslandDef, trees, tier, fm, models);
+  return { group, dispose() { set.dispose(); for (const o of owned) o.dispose(); group.removeFromParent(); } };
 }

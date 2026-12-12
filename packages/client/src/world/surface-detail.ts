@@ -8,7 +8,9 @@
 import type * as THREE from 'three';
 import type { Quality } from '../state/store';
 
-export type SurfaceKind = 'ground' | 'rock';
+/** `cave`: the rock look without thin crack lines (they read as contour lines on big smooth cave walls). */
+/** `bark`: deep vertical furrows and ridges (tree trunks); `ringbark`: palm trunks, horizontal leaf-scar rings over fine fibre. */
+export type SurfaceKind = 'ground' | 'rock' | 'cave' | 'bark' | 'ringbark';
 
 /** Camera distance (m) at which the detail has faded out completely, by quality. */
 export const DETAIL_FAR: Record<Quality, number> = { low: 45, medium: 90, high: 140 };
@@ -48,7 +50,28 @@ export function applySurfaceDetail(mat: THREE.MeshStandardMaterial, kind: Surfac
     vSdW = (modelMatrix * sdP).xyz;
   }`)}`;
     const head = `#define SD_OCTAVES ${octaves}\nvarying vec3 vSdW;\nuniform float uSdFar;\n${NOISE}\nfloat sdH = 0.0;\nfloat sdFade = 0.0;\n`;
-    const albedo = kind === 'ground' ? /* glsl */ `
+    const bark = /* glsl */ `
+  {
+    sdFade = 1.0 - smoothstep(uSdFar * 0.4, uSdFar * 1.6, distance(cameraPosition, vSdW));
+    if (sdFade > 0.001) {
+      ${kind === 'bark' ? `
+      // Furrows run up the trunk: noise stretched along y, warped so they wander and split like real bark plates.
+      float sdWarp = sdNoise(vSdW * vec3(3.0, 0.8, 3.0)) * 0.9;
+      float f1 = sdFbm(vec3(vSdW.x * 16.0 + sdWarp, vSdW.y * 1.7, vSdW.z * 16.0 + sdWarp));
+      float f2 = sdNoise(vec3(vSdW.x * 41.0, vSdW.y * 6.0, vSdW.z * 41.0));
+      float plate = smoothstep(0.34, 0.62, f1);
+      float crack = 1.0 - smoothstep(0.0, 0.16, abs(f1 - 0.45));
+      diffuseColor.rgb *= mix(1.0, mix(0.38, 1.18, plate) * (0.9 + 0.2 * f2), sdFade);
+      sdH = plate * 0.22 + f2 * 0.03 - crack * 0.06;` : `
+      // Palm trunk: leaf-scar rings (each a pale band over a dark groove) on a fibrous grain.
+      float sdRing = 0.5 + 0.5 * sin(vSdW.y * 36.0 + sdNoise(vSdW * vec3(2.0, 0.6, 2.0)) * 2.4);
+      float sdGroove = smoothstep(0.78, 1.0, sdRing);                       // a narrow dark groove under each scar
+      float sdFibre = sdFbm(vec3(vSdW.x * 22.0, vSdW.y * 2.4, vSdW.z * 22.0));
+      diffuseColor.rgb *= mix(1.0, (1.0 - 0.5 * sdGroove) * (0.8 + 0.4 * sdFibre), sdFade);
+      sdH = (1.0 - sdGroove) * 0.1 + sdFibre * 0.05;`}
+    }
+  }`;
+    const albedo = kind === 'bark' || kind === 'ringbark' ? bark : kind === 'ground' ? /* glsl */ `
   {
     sdFade = 1.0 - smoothstep(uSdFar * 0.35, uSdFar, distance(cameraPosition, vSdW));
     // World-space normal of the drawn surface (flat normal from derivatives: reliable on the heightfield).
@@ -84,7 +107,7 @@ export function applySurfaceDetail(mat: THREE.MeshStandardMaterial, kind: Surfac
       // they fade out sooner than the grain.
       float sdCn = sdNoise(vSdW * vec3(2.4, 5.2, 2.4)) - 0.5;
       float sdW = max(0.012, fwidth(sdCn) * 1.2);
-      float crack = (1.0 - smoothstep(0.0, sdW, abs(sdCn))) * (1.0 - smoothstep(uSdFar * 0.15, uSdFar * 0.4, distance(cameraPosition, vSdW)));
+      float crack = ${kind === 'cave' ? '0.0' : '1.0'} * (1.0 - smoothstep(0.0, sdW, abs(sdCn))) * (1.0 - smoothstep(uSdFar * 0.15, uSdFar * 0.4, distance(cameraPosition, vSdW)));
       diffuseColor.rgb *= mix(1.0, (0.8 + 0.38 * r1) * (0.93 + 0.14 * r2) * (1.0 - crack * 0.14), sdFade);
       sdH = r1 * 0.08 + r2 * 0.015 - crack * 0.015;
     }

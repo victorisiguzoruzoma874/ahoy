@@ -21,7 +21,7 @@ export function noise3(x: number, y: number, z: number, seed: number): number {
     l(l(h(0, 0, 1), h(1, 0, 1), u), l(h(0, 1, 1), h(1, 1, 1), u), v), w);
 }
 
-function fbm3(x: number, y: number, z: number, seed: number, oct: number): number {
+export function fbm3(x: number, y: number, z: number, seed: number, oct: number): number {
   let s = 0, a = 0.5, f = 1, n = 0;
   for (let o = 0; o < oct; o++) { s += noise3(x * f, y * f, z * f, seed + o * 31) * a; n += a; a *= 0.5; f *= 2.03; }
   return s / n;

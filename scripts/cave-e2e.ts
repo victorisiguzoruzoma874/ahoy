@@ -1,5 +1,5 @@
 /** Island caves in the real game: headless Chrome (software GL) + real server + Vite.
- * Run: npx tsx scripts/cave-e2e.ts [outDir] [--caves=id,id] [--all]
+ * Run: npx tsx scripts/cave-e2e.ts [outDir] [--caves=id,id] [--all] [--size=WxH] [--shots-only]
  *
  * The --fixture-server child imports the normal server entry and, ONLY in this process, exposes a tiny control port that
  *  - puts the player ashore at a point (the same swimmer record a real disembark makes),
@@ -60,7 +60,7 @@ async function main() {
   const out = resolve(positional[0] ?? join(root, 'work/cave-e2e'));
   mkdirSync(out, { recursive: true });
   const opt = (k: string, d: string) => process.argv.find(a => a.startsWith(`--${k}=`))?.slice(k.length + 3) ?? d;
-  const only = opt('caves', '').split(',').filter(Boolean);
+  const only = opt('caves', '').split(',').filter(Boolean), shotsOnly = process.argv.includes('--shots-only');
   const require = createRequire(new URL('../packages/server/package.json', import.meta.url));
   const WebSocket = require('ws') as typeof WS;
   const children: ChildProcess[] = [], sockets: WS[] = [];
@@ -167,7 +167,8 @@ async function main() {
     const targets = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json/list`)).json() as { id: string; webSocketDebuggerUrl: string }[];
     const page = new CDP(targets.find(t => t.id === target.targetId)!.webSocketDebuggerUrl, 'page'); await page.ready();
     await page.call('Runtime.enable'); await page.call('Network.enable'); await page.call('Page.enable');
-    await page.call('Emulation.setDeviceMetricsOverride', { width: 560, height: 350, deviceScaleFactor: 1, mobile: false });
+    const [vw, vh] = opt('size', '560x350').split('x').map(Number) as [number, number];
+    await page.call('Emulation.setDeviceMetricsOverride', { width: vw, height: vh, deviceScaleFactor: 1, mobile: false });
     await page.call('Page.addScriptToEvaluateOnNewDocument', { source: `window.__ahoyNoAutoQuality=true;localStorage.setItem('ahoy.name','Spelunker');localStorage.setItem('ahoy.settings',JSON.stringify({quality:'low',muted:true,tutorialPromptDismissed:true}));` });
     await page.call('Page.navigate', { url: `http://127.0.0.1:${VITE_PORT}/?server=ws://localhost:${GAME_PORT}&autoquality=0` });
     await page.click('Pledge', 0); await page.click('Join ');
@@ -203,16 +204,23 @@ async function main() {
       const r: Record<string, unknown> = {};
       const ox = Math.sin(c.yaw), oz = Math.cos(c.yaw);
       await ctl(`/ashore?x=${c.x + ox * 12}&z=${c.z + oz * 12}`);
-      await delay(2500); await hideUi(true);
+      await delay(shotsOnly ? 7000 : 2500); await hideUi(true);
+      if (shotsOnly) { await page.shot(`${c.id}-1-approach`); await walk(c.x + ox * 7, c.z + oz * 7, 0.8, 8000); await delay(2500); await page.shot(`${c.id}-1b-front`); }
       // Walk right up to the mouth (still outside).
       await walk(c.x + ox * 3, c.z + oz * 3, 0.8, 8000);
-      await delay(800);
+      await delay(shotsOnly ? 3000 : 800);
       await page.shot(`${c.id}-2-mouth`);
       // Through the recess, into the dark.
       const entered = await walk(c.enter.x, c.enter.z, 0.1, 12000, w => !!w.cave);
       r.entered = entered.cave === c.id;
       await delay(1800);
       await page.shot(`${c.id}-3-just-inside`);
+      if (shotsOnly) {
+        // Two chambers in, then back out: enough to judge the interior without the full wildlife / treasure tour.
+        for (const k of pathTo(c, Math.min(2, c.nodes.length - 1)).filter(i => i !== 0)) await walk(c.nodes[k].x, c.nodes[k].z, 1.4, 14000);
+        await delay(1500); await page.shot(`${c.id}-4-chamber`);
+        results[c.id] = r; console.log('  ', JSON.stringify(r)); continue;
+      }
       // Walk the deepest route, shooting each chamber.
       let deepest = 0; c.nodes.forEach((n: any, i: number) => { if (n.z > c.nodes[deepest].z) deepest = i; });
       const route = pathTo(c, deepest).filter(k => k !== 0);

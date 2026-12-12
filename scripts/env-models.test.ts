@@ -146,7 +146,8 @@ describe('tree models', () => {
       const plan = forestPlan(def, q);
       expect(f.usesModels).toBe(true);
       expect(f.instances).toBe(plan.length);
-      const im = f.group.children.filter((c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh);
+      const im: THREE.InstancedMesh[] = [];   // the trees sit under the forest's near / far groups
+      f.group.traverse(c => { if (c instanceof THREE.InstancedMesh) im.push(c); });
       expect(im.reduce((a, x) => a + x.count, 0)).toBe(plan.length * 2);    // a trunk and a leaf mesh per tree
       // Each instance: at its tree's spot (0.1 m into the ground), scaled uniformly by the tree's height.
       // (the instance matrix is float32: look the tree up by its 0.1 m cell and its neighbours)

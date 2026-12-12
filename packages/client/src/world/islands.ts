@@ -545,6 +545,7 @@ export class IslandLayer {
       // Islands seen from well off their shore draw the low-detail tree models (hysteresis so it never flickers).
       const off = camDist - v.def.radius * 1.15;
       if (off > FOREST_FAR + 30) v.forest.setFar(true); else if (off < FOREST_FAR - 30) v.forest.setFar(false);
+      v.forest.setViewer(cam.x, cam.z);
       // Rocks follow the same switch: pebbles and stones vanish (sub-pixel there), the rest take simple shapes.
       if (off > FOREST_FAR + 30 && !v.rocks.userData.far) {
         if (!v.rocksFar) { v.rocksFar = this.rockInstances(v.def, v.rockMat, true); v.rocks.parent?.add(v.rocksFar); }

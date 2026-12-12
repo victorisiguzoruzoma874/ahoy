@@ -84,7 +84,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   // Islands (shared terrain → meshes) and the underwater look for divers (seabed, sea life, fog).
   const islands = new IslandLayer(scene);
   islands.setQuality(quality.quality);
-  const caves = new CaveLayer(scene); // island cave entrances + interiors (caves.ts)
+  const caves = new CaveLayer(scene, () => quality.quality); // island cave entrances + interiors (caves.ts)
   const underwater = new Underwater(scene);
   // Island animals (shared fauna.ts positions, animated here).
   const animals = new AnimalLayer(scene);

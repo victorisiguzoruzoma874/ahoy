@@ -34,10 +34,11 @@ describe('wind sway shader', () => {
     const wind = makeWindUniforms();
     const f = buildForest(ISLANDS[0], 'medium', wind);
     expect(f.materials.length).toBeGreaterThanOrEqual(3);
-    for (const m of f.materials) expect(m.customProgramCacheKey()).toBe('islandsway');
+    // (the leaf and bark materials add their own suffix after the sway's key: the cache key still starts with it)
+    for (const m of f.materials) expect(m.customProgramCacheKey().startsWith('islandsway')).toBe(true);
     f.dispose();
     const plain = buildForest(ISLANDS[0], 'medium');
-    for (const m of plain.materials) expect(m.customProgramCacheKey()).not.toBe('islandsway');
+    for (const m of plain.materials) expect(m.customProgramCacheKey().startsWith('islandsway')).toBe(false);
     plain.dispose();
   });
 });

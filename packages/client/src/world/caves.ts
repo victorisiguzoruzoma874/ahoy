@@ -1,21 +1,26 @@
 // Island caves, client side (Development Update 01; rules and geometry live in shared/src/caves.ts).
 //
-//  * OUTSIDE: every cave entrance is a rock formation with a real recess (side walls, roof slab, black back wall), drawn from
-//    the same parts the server collides with. All entrances merge into ONE mesh.
+//  * OUTSIDE (Update 05): every cave entrance is a large opening in a rock outcrop, sized and styled per cave (shared `mouth`):
+//    a swept, displaced rock tunnel with a thick weathered skin (cave-geometry.ts), faced with fractured crag / boulder rocks
+//    (rock-geometry.ts) under the procedural rock texture (surface-detail.ts), stalactite fangs and roots at the lip, ferns.
 //  * INSIDE: the interior (a detached space, see shared caves.ts) is built from the shared depth / floor / roof functions the
-//    server walks on: one rock shell, stalactites and stalagmites, pools, lanterns, chests, the sword, bats and crabs.
+//    server walks on: one finely displaced, textured rock shell with strata and flowstone, real speleothems (stalactites,
+//    stalagmites, columns), wall boulders and rubble, pools with rims, lanterns, chests, the sword, bats and crabs.
 //    Built lazily the first time you go in, and shown only while you are in it: the rest of the world is hidden and the
 //    lighting (fog, a torch that follows you, a daylight glow at the mouth) is set for a cave that stays readable.
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import {
-  allCaves, caveAt, caveDepth, caveFloorY, caveRoofY, creaturePose, hash, noise2,
+  allCaves, caveAt, caveDepth, caveFloorY, caveRoofY, creaturePose, groundY, hash, noise2,
   type CaveContainer, type CaveCreature, type CaveDef,
 } from '@ahoy/shared';
-import { partGeometry } from './poi-props';
 import { getQuestWorld } from './quest-world';
+import { ROCK_STYLES, fbm3, realisticRock } from './rock-geometry';
+import { applySurfaceDetail } from './surface-detail';
+import { buildMouthShell, columnGeometry, fernGeometry, speleothemGeometry, vineGeometry } from './cave-geometry';
+import type { Quality } from '../state/store';
 
-const STEP = 0.7;
+const sm = (a: number, b: number, v: number): number => THREE.MathUtils.smoothstep(v, a, b);
 const TORCH_COLOR = 0xffc98a;
 
 function glowTexture(): THREE.CanvasTexture {
@@ -44,7 +49,7 @@ export class CaveLayer {
   current: CaveDef | null = null;
   private interiors = new Map<string, Interior>();
   private tex = glowTexture();
-  private ambient = new THREE.AmbientLight(0x56586a, 0.55);
+  private ambient = new THREE.AmbientLight(0x6a6c80, 0.9);
   private torch = new THREE.PointLight(TORCH_COLOR, 11, 18, 1.7);
   private mouth = new THREE.PointLight(0xd8ecff, 12, 18, 1.8);
   private lantern = [new THREE.PointLight(0xffa24a, 7, 11, 1.8), new THREE.PointLight(0xffa24a, 7, 11, 1.8)];
@@ -54,7 +59,10 @@ export class CaveLayer {
   private savedEnv = 0.45;
   private wasIn = false;
 
-  constructor(private scene: THREE.Scene) {
+  private quality: () => Quality;
+
+  constructor(private scene: THREE.Scene, quality: () => Quality = () => 'medium') {
+    this.quality = quality;
     this.outer.name = 'caves-outer'; this.inner.name = 'caves-inner'; this.inner.visible = false;
     this.buildEntrances();
     for (const l of [this.ambient, this.torch, this.mouth, ...this.lantern]) { l.visible = false; this.inner.add(l); }
@@ -68,17 +76,99 @@ export class CaveLayer {
 
   // ───────── Entrances (on the islands) ─────────
 
+  /** Rock material for everything of the caves: the island rock's look (vertex colours + the procedural rock texture). */
+  private rockMaterial(side: THREE.Side = THREE.FrontSide, kind: 'rock' | 'cave' = 'rock'): THREE.MeshStandardMaterial {
+    const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0, side });
+    applySurfaceDetail(m, kind, this.quality());
+    return m;
+  }
+
   private buildEntrances(): void {
-    const geos: THREE.BufferGeometry[] = [];
-    for (const c of allCaves()) for (const p of c.parts) geos.push(partGeometry(p, { x: 0, z: 0 }));
-    if (!geos.length) return;
-    const geo = mergeGeometries(geos)!;
-    geos.forEach(g => g.dispose());
-    geo.computeVertexNormals();
-    const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }));
-    mesh.frustumCulled = false; mesh.castShadow = true; mesh.receiveShadow = true; mesh.userData.skipAutoShadow = true;
-    mesh.name = 'cave-entrances';
-    this.outer.add(mesh);
+    const caves = allCaves();
+    if (!caves.length) return;
+    const q = this.quality();
+    // 1. The tunnel and its outer skin, one merged mesh for every entrance.
+    const shells = caves.map(c => buildMouthShell(c));
+    const shell = new THREE.Mesh(mergeGeometries(shells)!, this.rockMaterial(THREE.DoubleSide));
+    shells.forEach(g => g.dispose());
+    shell.frustumCulled = false; shell.castShadow = true; shell.receiveShadow = true; shell.userData.skipAutoShadow = true; shell.name = 'cave-entrances';
+    this.outer.add(shell);
+    // 2. The face: fractured rocks (the same generator as the island rocks), instanced per shape.
+    const detail = q === 'low' ? 1 : 0;
+    const styles = { crag: { ...ROCK_STYLES.crag, detail: 3 - detail }, boulder: { ...ROCK_STYLES.boulder, detail: 3 - detail }, rock: ROCK_STYLES.rock, pebble: ROCK_STYLES.pebble };
+    const seeds = [301, 313, 337];
+    const buckets = new Map<string, { kind: keyof typeof styles; variant: number; items: THREE.Matrix4[]; colors: THREE.Color[] }>();
+    const lo = new THREE.Color('#6a645a'), hi = new THREE.Color('#a8a295');
+    const e = new THREE.Euler(), qn = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3();
+    for (const c of caves) {
+      const cy = Math.cos(c.yaw), sy = Math.sin(c.yaw);
+      for (const r of c.mouth.rocks) {
+        const x = c.x + r.u * cy + r.w * sy, z = c.z - r.u * sy + r.w * cy;
+        const h = Math.min(r.h, 2.6 * r.r + 1.2), syc = h / 1.5;
+        const bottom = r.lift > 1 ? c.padY + r.lift : Math.min(c.padY + r.lift, groundY(x, z) - 0.4);
+        e.set(0, r.yaw, 0); qn.setFromEuler(e); sc.set(r.r, syc, r.r * (0.8 + 0.4 * ((r.tone * 7.3) % 1)));
+        ps.set(x, bottom + 0.5 * syc, z);
+        const key = `${r.kind}${r.variant}`;
+        let b = buckets.get(key);
+        if (!b) buckets.set(key, b = { kind: r.kind, variant: r.variant, items: [], colors: [] });
+        b.items.push(new THREE.Matrix4().compose(ps, qn, sc));
+        b.colors.push(new THREE.Color().lerpColors(lo, hi, r.tone));
+      }
+    }
+    const faceMat = this.rockMaterial();
+    for (const b of buckets.values()) {
+      const geo = realisticRock(seeds[b.variant]! + (b.kind === 'crag' ? 0 : b.kind === 'boulder' ? 40 : b.kind === 'rock' ? 80 : 120), styles[b.kind]);
+      const mesh = new THREE.InstancedMesh(geo, faceMat, b.items.length);
+      b.items.forEach((m, i) => { mesh.setMatrixAt(i, m); mesh.setColorAt(i, b.colors[i]!); });
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.frustumCulled = false; mesh.castShadow = true; mesh.receiveShadow = true; mesh.userData.skipAutoShadow = true; mesh.name = `cave-face-${b.kind}`;
+      this.outer.add(mesh);
+    }
+    // 3. Lip: stalactite fangs, hanging roots, ferns.
+    this.buildLip(caves);
+  }
+
+  /** Roof height (above the pad) of a mouth at local (u, w): the arch of the opening, lowered toward the back. */
+  private roofAt(c: CaveDef, u: number, w: number): number {
+    const m = c.mouth, a = Math.min(0.999, Math.abs(u) / m.halfW), f = Math.min(1, Math.max(0, -w / m.depth));
+    return m.height * (1 - 0.4 * sm(0.3, 1, f)) * Math.pow(1 - Math.pow(a, m.exp), 1 / m.exp);
+  }
+
+  private buildLip(caves: CaveDef[]): void {
+    const tite = new THREE.InstancedMesh(speleothemGeometry(11, false), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }), caves.length * 14);
+    const fern = fernGeometry(), vine = vineGeometry();
+    const ferns: THREE.Matrix4[] = [], vines: THREE.Matrix4[] = [];
+    const m4 = new THREE.Matrix4(), qn = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3(), flip = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI);
+    let n = 0;
+    for (const c of caves) {
+      const m = c.mouth, cy = Math.cos(c.yaw), sy = Math.sin(c.yaw);
+      const at = (u: number, w: number): [number, number] => [c.x + u * cy + w * sy, c.z - u * sy + w * cy];
+      for (let i = 0; i < 14; i++) {
+        const u = (hash(i, 7, c.seed) - 0.5) * 1.7 * m.halfW, w = -0.4 - hash(i, 8, c.seed) * Math.min(6, m.depth * 0.6);
+        const roof = this.roofAt(c, u, w);
+        if (roof < 1.2) { tite.setMatrixAt(n++, m4.makeScale(0, 0, 0)); continue; }
+        const [x, z] = at(u, w), wd = 0.35 + hash(i, 9, c.seed) * 0.5, len = 0.9 + hash(i, 10, c.seed) * 1.5 * (m.height / 6);
+        ps.set(x, c.padY + roof + 0.7, z); sc.set(wd, len, wd); tite.setMatrixAt(n++, m4.compose(ps, flip, sc));
+      }
+      for (const u of m.vines) {
+        const roof = this.roofAt(c, u, -0.35), [x, z] = at(u, -0.35 + (hash(u * 10 | 0, 3, c.seed) - 0.5) * 0.4);
+        ps.set(x, c.padY + roof - 0.1, z); sc.set(0.7 + hash(u * 10 | 0, 4, c.seed), 1.3 + hash(u * 10 | 0, 5, c.seed) * 2.4, 0.7 + hash(u * 10 | 0, 6, c.seed)); vines.push(new THREE.Matrix4().compose(ps, qn.identity(), sc));
+      }
+      for (const f of m.ferns) {
+        const [x, z] = at(f.u, f.w);
+        ps.set(x, groundY(x, z) - 0.05, z); sc.setScalar(f.s * (0.7 + hash(f.u * 9 | 0, 1, c.seed) * 0.8));
+        ferns.push(new THREE.Matrix4().compose(ps, qn.setFromAxisAngle(new THREE.Vector3(0, 1, 0), hash(f.w * 9 | 0, 2, c.seed) * 6.28), sc));
+      }
+    }
+    tite.count = n; tite.instanceMatrix.needsUpdate = true; tite.frustumCulled = false; tite.userData.skipAutoShadow = true; this.outer.add(tite);
+    const mk = (geo: THREE.BufferGeometry, list: THREE.Matrix4[], mat: THREE.Material): void => {
+      if (!list.length) return;
+      const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+      list.forEach((m, i) => mesh.setMatrixAt(i, m));
+      mesh.frustumCulled = false; mesh.userData.skipAutoShadow = true; this.outer.add(mesh);
+    };
+    mk(fern, ferns, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+    mk(vine, vines, new THREE.MeshLambertMaterial({ vertexColors: true }));
   }
 
   // ───────── Interiors ─────────
@@ -99,23 +189,23 @@ export class CaveLayer {
   }
 
   private buildShell(it: Interior): void {
-    const c = it.cave, { x0, z0, x1, z1 } = c.bounds;
+    const c = it.cave, { x0, z0, x1, z1 } = c.bounds, q = this.quality();
+    const STEP = q === 'low' ? 0.75 : q === 'medium' ? 0.55 : 0.45, sd = c.seed;
     const nx = Math.ceil((x1 - x0) / STEP) + 1, nz = Math.ceil((z1 - z0) / STEP) + 1, N = nx * nz;
-    const pos = new Float32Array(N * 2 * 3), col = new Float32Array(N * 2 * 3), dep = new Float32Array(N);
-    const mouth = c.nodes[0]!, tmp = new THREE.Color(), rock = new THREE.Color(), warm = new THREE.Color('#bfae88');
+    const pos = new Float32Array(N * 2 * 3), dep = new Float32Array(N), fl = new Float32Array(N), rf = new Float32Array(N);
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
       const x = x0 + i * STEP, z = z0 + j * STEP, k = j * nx + i;
       const { d } = caveDepth(c, x, z);
       dep[k] = d;
-      const fy = caveFloorY(c, x, z), ry = caveRoofY(c, x, z);
+      let fy = caveFloorY(c, x, z), ry = caveRoofY(c, x, z);
+      // Real rock is never smooth: gentle undulation underfoot (the walk height is unchanged where you stand), heavy
+      // lumps and ledges where the floor climbs into the wall, a rough roof with stepped beds.
+      const wallW = 1 - sm(-0.3, 0.45, d);
+      fy += (fbm3(x * 0.9, 1, z * 0.9, sd + 3, 3) - 0.5) * 0.09 * (1 - wallW) + (fbm3(x * 0.55, fy * 0.55, z * 0.55, sd + 5, 4) - 0.5) * 1.3 * wallW;
+      ry += (fbm3(x * 0.5, ry * 0.5, z * 0.5, sd + 7, 4) - 0.5) * 0.9 + Math.sin(ry * 3.2 + fbm3(x * 0.4, 0, z * 0.4, sd + 9, 2) * 5) * 0.06;
+      if (ry < fy + 0.15) ry = fy + 0.15;
+      fl[k] = fy; rf[k] = ry;
       pos.set([x, fy, z], k * 3); pos.set([x, ry, z], (N + k) * 3);
-      const n = noise2(x * 0.7, z * 0.7, c.seed), lit = Math.exp(-Math.hypot(x - mouth.x, z - mouth.z) / 7);
-      // floor: sandy grey, darker and wetter near the pool; roof/walls: cooler, darker rock
-      const wet = c.pool ? Math.max(0, 1 - Math.hypot(x - c.pool.x, z - c.pool.z) / (c.pool.r + 2.4)) : 0;
-      rock.set('#6a6a68').offsetHSL(0, 0, (n - 0.5) * 0.09 - wet * 0.1);
-      tmp.copy(rock).lerp(warm, lit * 0.3); col.set([tmp.r, tmp.g, tmp.b], k * 3);
-      rock.set('#4a4b4e').offsetHSL(0.01, 0, (n - 0.5) * 0.11);
-      tmp.copy(rock).lerp(warm, lit * 0.2); col.set([tmp.r, tmp.g, tmp.b], (N + k) * 3);
     }
     const idx: number[] = [];
     for (let j = 0; j < nz - 1; j++) for (let i = 0; i < nx - 1; i++) {
@@ -126,12 +216,40 @@ export class CaveLayer {
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.setIndex(idx); geo.computeVertexNormals();
-    const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }));
+    // Colour: strata and mineral veins, flowstone streaks down the walls, damp and algae by the water, occlusion in the
+    // corners where wall meets floor and roof, daylight tint at the mouth.
+    const nor = geo.getAttribute('normal') as THREE.BufferAttribute, col = new Float32Array(N * 2 * 3);
+    const mouth = c.nodes[0]!, t = new THREE.Color(), warm = new THREE.Color('#c4b48e'), STREAK = new THREE.Color('#b3a584'), ALGAE = new THREE.Color('#3f5a3a'), SILT = new THREE.Color('#463d33');
+    const floorBase = new THREE.Color('#857d6e'), wallBase = new THREE.Color('#948c7a'), roofBase = new THREE.Color('#726e66');
+    for (let L = 0; L < 2; L++) for (let k = 0; k < N; k++) {
+      const v = L * N + k, x = pos[v * 3]!, y = pos[v * 3 + 1]!, z = pos[v * 3 + 2]!, d = dep[k]!;
+      const wallness = 1 - sm(0.2, 1.5, d) * (L === 0 ? 1 : 0.75);          // on the walls (both layers reach them)
+      const ny = nor.getY(v) * (L === 0 ? 1 : -1);
+      const vein = fbm3(x * 0.9, y * 1.8, z * 0.9, sd + 51, 3);
+      const band = Math.sin(y * 4.4 + fbm3(x * 0.3, y * 0.3, z * 0.3, sd + 57, 2) * 6) * 0.5 + 0.5;
+      t.copy(L === 0 ? floorBase : roofBase).lerp(wallBase, wallness * 0.8).multiplyScalar(0.72 + vein * 0.5 + (band - 0.5) * 0.14 * wallness);
+      // Flowstone: pale vertical drip streaks (stretched noise) on the walls and under the roof.
+      const streak = fbm3(x * 2.4, y * 0.28, z * 2.4, sd + 61, 3);
+      t.lerp(STREAK, sm(0.56, 0.72, streak) * Math.max(wallness, L === 1 ? 0.5 : 0) * 0.5);
+      if (L === 0) {
+        // Silt in the low places, damp and algae by the water.
+        t.lerp(SILT, sm(0.55, 0.3, fbm3(x * 0.4, 0, z * 0.4, sd + 71, 3)) * (1 - wallness) * 0.5);
+        if (c.pool) {
+          const wet = Math.max(0, 1 - Math.hypot(x - c.pool.x, z - c.pool.z) / (c.pool.r + 2.6));
+          t.multiplyScalar(1 - wet * 0.38); t.lerp(ALGAE, wet * wet * sm(0.4, 0.62, fbm3(x * 0.8, 0, z * 0.8, sd + 73, 2)) * 0.6);
+        }
+      }
+      // Occlusion: darker where the wall meets floor/roof, deeper into the narrow reaches.
+      t.multiplyScalar(THREE.MathUtils.lerp(0.62, 1, sm(-0.9, 1.7, d)) * (0.9 + 0.1 * ny));
+      t.lerp(warm, Math.exp(-Math.hypot(x - mouth.x, z - mouth.z) / 7) * (L === 0 ? 0.3 : 0.2));
+      col[v * 3] = t.r; col[v * 3 + 1] = t.g; col[v * 3 + 2] = t.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const mesh = new THREE.Mesh(geo, this.rockMaterial(THREE.DoubleSide, 'cave'));
     mesh.frustumCulled = false; mesh.userData.skipAutoShadow = true;
     it.group.add(mesh);
-    // Pool: a glassy teal sheet just under the lip of its basin.
+    // Pool: a glassy teal sheet just under the lip of its basin, with a rim of wet stones.
     if (c.pool) {
       const w = new THREE.Mesh(new THREE.CircleGeometry(c.pool.r * 1.08, 28), new THREE.MeshPhongMaterial({ color: 0x2f8a96, transparent: true, opacity: 0.72, shininess: 90, specular: 0x9fe3ee, emissive: 0x0a2a30 }));
       w.rotation.x = -Math.PI / 2; w.position.set(c.pool.x, c.pool.waterY, c.pool.z); w.userData.skipAutoShadow = true;
@@ -143,48 +261,84 @@ export class CaveLayer {
     it.group.add(g); it.glows.push(g);
   }
 
-  /** Stalactites, stalagmites and loose rocks, scattered by the shared depth field so they never block the way. */
+  /** Stalactites, stalagmites, columns, wall boulders, rubble and pool stones, placed by the shared depth field so they never block the way. */
   private buildFormations(it: Interior): void {
-    const c = it.cave, { x0, z0, x1, z1 } = c.bounds;
-    const spots = { tite: [] as [number, number, number][], mite: [] as [number, number, number][], rock: [] as [number, number, number][] };
+    const c = it.cave, { x0, z0, x1, z1 } = c.bounds, sd = c.seed;
+    type P = [number, number, number];
+    const spots = { tite: [] as P[], mite: [] as P[], col: [] as P[], wall: [] as P[], rock: [] as P[] };
     const area = (x1 - x0) * (z1 - z0);
-    const tries = Math.min(2400, Math.round(area * 0.55));
+    const tries = Math.min(4200, Math.round(area * 0.9));
     for (let k = 0; k < tries; k++) {
-      const x = x0 + hash(k, 1, c.seed) * (x1 - x0), z = z0 + hash(k, 2, c.seed) * (z1 - z0);
+      const x = x0 + hash(k, 1, sd) * (x1 - x0), z = z0 + hash(k, 2, sd) * (z1 - z0);
       const { d } = caveDepth(c, x, z);
-      if (d < 0.4) continue;
+      if (d < -0.9) continue;
       const near = Math.hypot(x - c.nodes[0]!.x, z - c.nodes[0]!.z) < 5 || Math.hypot(x - c.spawn.x, z - c.spawn.z) < 2.4;
-      const roll = hash(k, 3, c.seed);
-      if (roll < 0.42) spots.tite.push([x, z, hash(k, 4, c.seed)]);
-      else if (roll < 0.62 && d > 1.15 && d < 3.6 && !near) spots.mite.push([x, z, hash(k, 5, c.seed)]);   // along the sides, clear of the path's centre
-      else if (roll < 0.9 && !near) spots.rock.push([x, z, hash(k, 6, c.seed)]);
+      const roll = hash(k, 3, sd), r = hash(k, 4, sd);
+      const gap = caveRoofY(c, x, z) - caveFloorY(c, x, z);
+      if (d < 0.1) { if (roll < 0.34 && !near) spots.wall.push([x, z, r]); continue; }           // right at the wall: boulders half sunk in it
+      if (roll < 0.4) spots.tite.push([x, z, r]);
+      else if (roll < 0.5 && d > 0.95 && d < 1.7 && gap < 5.2 && gap > 1.8 && !near && spots.col.length < 8) spots.col.push([x, z, r]);   // wall-hugging columns
+      else if (roll < 0.62 && d > 1.15 && d < 3.6 && !near) spots.mite.push([x, z, r]);           // along the sides, clear of the path's centre
+      else if (roll < 0.92 && !near) spots.rock.push([x, z, r]);
     }
-    const mkCone = (list: [number, number, number][], up: boolean, color: number, hMin: number, hMax: number): void => {
+    const m4 = new THREE.Matrix4(), qn = new THREE.Quaternion(), e = new THREE.Euler(), sc = new THREE.Vector3(), ps = new THREE.Vector3();
+    const flip = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI), yaw = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+    const mk = (geo: THREE.BufferGeometry, mat: THREE.Material, list: THREE.Matrix4[], colors?: THREE.Color[]): void => {
       if (!list.length) return;
-      const geo = new THREE.ConeGeometry(0.28, 1, 7); geo.translate(0, 0.5, 0);
-      const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ color }), list.length);
-      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
-      list.forEach(([x, z, r], i) => {
-        const h = hMin + r * (hMax - hMin), w = 0.7 + r * 0.9;
-        const y = up ? caveFloorY(c, x, z) - 0.05 : caveRoofY(c, x, z) + 0.08;
-        q.setFromAxisAngle(new THREE.Vector3(1, 0, 0), up ? 0 : Math.PI);
-        p.set(x, y, z); s.set(w, h, w); m.compose(p, q, s); mesh.setMatrixAt(i, m);
-      });
+      const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+      list.forEach((m, i) => { mesh.setMatrixAt(i, m); if (colors) mesh.setColorAt(i, colors[i]!); });
       mesh.frustumCulled = false; mesh.userData.skipAutoShadow = true;
       it.group.add(mesh);
     };
-    mkCone(spots.tite, false, 0x5a5855, 0.4, 1.5);
-    mkCone(spots.mite, true, 0x6a6762, 0.3, 1.0);
-    if (spots.rock.length) {
-      const mesh = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.5, 0), new THREE.MeshLambertMaterial({ color: 0x77705f, flatShading: true }), spots.rock.length);
-      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new THREE.Vector3(), p = new THREE.Vector3();
-      spots.rock.forEach(([x, z, r], i) => {
-        const sz = 0.18 + r * 0.55;
-        e.set(r * 5, r * 9, r * 3); q.setFromEuler(e); s.set(sz, sz * 0.6, sz * 1.1); p.set(x, caveFloorY(c, x, z) + sz * 0.2, z);
-        m.compose(p, q, s); mesh.setMatrixAt(i, m);
-      });
-      mesh.frustumCulled = false; mesh.userData.skipAutoShadow = true;
-      it.group.add(mesh);
+    const limestone = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82 });
+    // Speleothems: three shapes each, so no two neighbours are twins.
+    const tites: THREE.Matrix4[][] = [[], [], []], mites: THREE.Matrix4[][] = [[], [], []], cols: THREE.Matrix4[] = [];
+    for (const [x, z, r] of spots.tite) {
+      const ry = caveRoofY(c, x, z), gap = ry - caveFloorY(c, x, z);
+      const h = 0.35 + Math.pow(r, 1.8) * Math.min(3.4, gap * 0.34), w = 0.5 + r * 0.8;
+      ps.set(x, ry + 0.25, z); sc.set(w, h, w); qn.copy(flip).premultiply(yaw.setFromAxisAngle(up, r * 40));
+      tites[Math.floor(r * 3.99) % 3]!.push(m4.clone().compose(ps, qn, sc));
+    }
+    for (const [x, z, r] of spots.mite) {
+      const h = 0.3 + Math.pow(r, 1.6) * 1.6, w = 0.55 + r * 0.9;
+      ps.set(x, caveFloorY(c, x, z) - 0.12, z); sc.set(w, h, w); qn.setFromAxisAngle(up, r * 30);
+      mites[Math.floor(r * 5.1) % 3]!.push(m4.clone().compose(ps, qn, sc));
+    }
+    for (const [x, z, r] of spots.col) {
+      const fy = caveFloorY(c, x, z), ry = caveRoofY(c, x, z), w = 0.4 + r * 0.3;
+      ps.set(x, fy - 0.2, z); sc.set(w, ry - fy + 0.45, w); qn.setFromAxisAngle(up, r * 20);
+      cols.push(m4.clone().compose(ps, qn, sc));
+    }
+    for (let v = 0; v < 3; v++) { mk(speleothemGeometry(sd % 97 + v * 13, false), limestone, tites[v]!); mk(speleothemGeometry(sd % 89 + v * 17 + 3, true), limestone, mites[v]!); }
+    mk(columnGeometry(sd % 53), limestone, cols);
+    // Rocks: the same fractured generator as the island rocks. Wall boulders swell out of the walls; rubble litters the floor;
+    // a ring of stones rims the pool.
+    const rockMat = this.rockMaterial(), cave = new THREE.Color('#8a8478'), dark = new THREE.Color('#5a554d'), col = new THREE.Color();
+    const boulders: THREE.Matrix4[][] = [[], []], boulderCol: THREE.Color[][] = [[], []], rubble: THREE.Matrix4[][] = [[], []], rubbleCol: THREE.Color[][] = [[], []];
+    for (const [x, z, r] of spots.wall) {
+      const s = 0.7 + r * 1.2, fy = caveFloorY(c, x, z);
+      e.set(r * 0.4, r * 40, r * 0.3); qn.setFromEuler(e); ps.set(x, fy + s * 0.15, z); sc.set(s, s * 0.9, s * (0.8 + r * 0.5));
+      const b = r < 0.5 ? 0 : 1; boulders[b]!.push(m4.clone().compose(ps, qn, sc)); boulderCol[b]!.push(col.clone().lerpColors(dark, cave, hash(Math.floor(x * 7), Math.floor(z * 7), sd)));
+    }
+    spots.rock.forEach(([x, z, r], i) => {
+      const s = 0.1 + Math.pow(r, 2) * 0.5, b = i % 2;
+      e.set(r * 5, r * 9, r * 3); qn.setFromEuler(e); ps.set(x, caveFloorY(c, x, z) + s * 0.1, z); sc.set(s, s * 0.7, s * 1.1);
+      rubble[b]!.push(m4.clone().compose(ps, qn, sc)); rubbleCol[b]!.push(col.clone().lerpColors(dark, cave, r));
+    });
+    if (c.pool) {
+      const n = 14 + Math.round(c.pool.r * 2);
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2 + hash(i, 5, sd) * 0.3, rr = c.pool.r * (0.98 + hash(i, 6, sd) * 0.25), x = c.pool.x + Math.cos(a) * rr, z = c.pool.z + Math.sin(a) * rr;
+        if (caveDepth(c, x, z).d < 0.7) continue;
+        const s = 0.16 + hash(i, 7, sd) * 0.3;
+        e.set(hash(i, 8, sd), a, 0); qn.setFromEuler(e); ps.set(x, caveFloorY(c, x, z) + s * 0.12, z); sc.set(s * 1.2, s * 0.65, s);
+        rubble[i % 2]!.push(m4.clone().compose(ps, qn, sc)); rubbleCol[i % 2]!.push(col.clone().lerpColors(dark, cave, 0.2 + hash(i, 9, sd) * 0.4));
+      }
+    }
+    const rubbleStyles = [ROCK_STYLES.pebble, ROCK_STYLES.rock], boulderStyles = [ROCK_STYLES.rock, { ...ROCK_STYLES.boulder, detail: this.quality() === 'low' ? 2 : 3 }];
+    for (let b = 0; b < 2; b++) {
+      mk(realisticRock(sd % 211 + b * 31 + 400, boulderStyles[b]!), rockMat, boulders[b]!, boulderCol[b]!);
+      mk(realisticRock(sd % 173 + b * 29 + 460, rubbleStyles[b]!), rockMat, rubble[b]!, rubbleCol[b]!);
     }
   }
 

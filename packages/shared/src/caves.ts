@@ -138,7 +138,9 @@ export interface CaveDef {
   creatures: CaveCreature[];
   /** Snake homes (spawned as combat enemies by the server). */
   snakes: { id: string; x: number; z: number }[];
-  /** Entrance scenery (drawn by the client cave layer) and its collision circles. */
+  /** The entrance's own size and look (differs from cave to cave); the client builds the rock face from it. */
+  mouth: Mouth;
+  /** Legacy entrance parts (empty: the client draws the entrance from `mouth`). */
   parts: PoiPart[];
   solids: { x: number; z: number; r: number }[];
   /** Decor sites (world coords, interior): lanterns, bones, crates, glow moss. */
@@ -188,7 +190,7 @@ export function caveFloorY(c: CaveDef, x: number, z: number): number {
   return y + (1 - s) * H * 0.5;
 }
 function caveRoofHeight(c: CaveDef, x: number, z: number, r: number): number {
-  return 3.1 + 1.3 * noise2(x * 0.09 + 3, z * 0.09 + 9, c.seed + 9) + Math.min(2.4, Math.max(0, r - 2) * 0.55);
+  return 3.6 + 1.9 * noise2(x * 0.09 + 3, z * 0.09 + 9, c.seed + 9) + Math.min(3.8, Math.max(0, r - 2) * 0.72);
 }
 export function caveRoofY(c: CaveDef, x: number, z: number): number {
   const { d, r } = caveDepth(c, x, z);
@@ -225,10 +227,94 @@ export const caveInside = (c: CaveDef, x: number, z: number, margin = 0): boolea
 
 // ───────── Entrance geometry ─────────
 
-const COL = { stone: '#8b857a', stoneDark: '#615b52', stoneDeep: '#3f3a34', moss: '#5f7a4a', black: '#0e0d0b', dark: '#26231f', fern: '#4a7a3a', wood: '#7a5a3a' };
+/** Shape families of a cave mouth: a round arch, a tall narrow split, a wide low overhang, a leaning A-frame. */
+export type MouthStyle = 'arch' | 'fissure' | 'overhang' | 'aframe';
+/** One rock of the entrance's face, in entrance-local metres (u across, w outward from the cave). */
+export interface FacadeRock {
+  u: number; w: number;
+  /** Footprint radius and height of the rock. */
+  r: number; h: number; yaw: number;
+  kind: 'crag' | 'boulder' | 'rock' | 'pebble';
+  /** Colour tone 0..1 (dark..light) and height of its base above the recess floor (negative = sunk into the ground). */
+  tone: number; lift: number;
+  /** Variant of the shared rock geometry (0..2). */
+  variant: number;
+}
+export interface Mouth {
+  style: MouthStyle;
+  /** Half the opening's width, its height (floor to the top of the arch) and the recess's depth, in metres. */
+  halfW: number; height: number; depth: number;
+  /** Roundness exponent of the opening (1 = pointed, 2 = round, 4 = squared) and the sideways shift of its top (m). */
+  exp: number; skew: number;
+  /** Rock thickness around the opening (m). */
+  thick: number;
+  rocks: FacadeRock[];
+  ferns: { u: number; w: number; s: number }[];
+  /** Roots / vines hanging from the lip (u across), and stalactite fangs along the lip. */
+  vines: number[];
+}
 
-/** Where the recess floor pad lies and its extent, in entrance-local (u across, w outward) terms. */
-const RECESS = { depth: 5.4, halfW: 1.6 };
+const MOUTH_STYLES: MouthStyle[] = ['arch', 'fissure', 'overhang', 'aframe'];
+const MOUTH_DIMS: Record<MouthStyle, { w: [number, number]; h: [number, number]; n: [number, number] }> = {
+  arch: { w: [3.0, 4.6], h: [5.2, 7.6], n: [2.2, 3.0] },
+  fissure: { w: [1.9, 2.7], h: [8.0, 11.0], n: [1.0, 1.5] },
+  overhang: { w: [4.6, 6.2], h: [3.8, 5.0], n: [3.2, 4.5] },
+  aframe: { w: [2.8, 4.0], h: [6.5, 8.5], n: [1.0, 1.0] },
+};
+const lerp = (r: [number, number], t: number): number => r[0] + (r[1] - r[0]) * t;
+
+/** Half-width (m) of the opening at height y above the floor: the curve of the arch. */
+export function mouthHalfWidthAt(m: Mouth, y: number): number {
+  const t = y / m.height;
+  if (t <= 0) return m.halfW;
+  if (t >= 1) return 0;
+  return m.halfW * Math.pow(1 - Math.pow(t, m.exp), 1 / m.exp);
+}
+
+/** A cave's mouth: its style, size and the rocks of its face. Deterministic from the cave's seed, so every cave differs. */
+function mouthFor(seed: number, hidden: number, slot: number): Mouth {
+  const h = (i: number, k = 31): number => hash(i, k, seed);
+  const style = MOUTH_STYLES[(Math.max(0, slot) + Math.floor(h(1) * 3)) % MOUTH_STYLES.length]!;
+  const d = MOUTH_DIMS[style];
+  const halfW = lerp(d.w, h(2)), height = lerp(d.h, h(3)), depth = 8 + h(4) * 4.5, exp = lerp(d.n, h(5));
+  const skew = (h(6) - 0.5) * 0.7 * halfW, thick = 2.4 + h(7) * 1.8;
+  const rocks: FacadeRock[] = [];
+  const add = (u: number, w: number, r: number, hh: number, kind: FacadeRock['kind'], lift: number, i: number): void => {
+    rocks.push({ u, w, r, h: hh, yaw: h(i, 41) * TAU, kind, tone: h(i, 42), lift, variant: Math.floor(h(i, 43) * 3) % 3 });
+  };
+  // Jamb buttresses either side of the mouth: different sizes, never mirrored.
+  for (const side of [-1, 1]) {
+    const k = side > 0 ? 1 : 0;
+    add(side * (halfW + 1.9 + h(10 + k) * 1.4), 0.4 + (h(12 + k) - 0.5) * 2, 2.5 + h(14 + k) * 1.5, height * (0.62 + h(16 + k) * 0.4), 'crag', -1, 10 + k);
+  }
+  // Lintel: a massive slab over the opening (a few caves have a lower brow instead).
+  if (style !== 'fissure' || h(18) > 0.5) add(skew * 0.6, -1.0, halfW * 0.85 + 2.2, 2.2 + h(19) * 1.6, 'boulder', height - 0.9, 18);
+  // The rock mass behind and above: this is what makes the entrance read as a hillside.
+  const mass = 3 + Math.round(h(20) * 2);
+  for (let i = 0; i < mass; i++) add((i - (mass - 1) / 2) * (4.2 + h(21 + i) * 3) + (h(26 + i) - 0.5) * 2, -depth - 1.5 - h(30 + i) * 4, 4.6 + h(35 + i) * 3.4, height * (0.9 + h(40 + i) * 0.9) + 1.5, 'crag', -1.5, 20 + i);
+  add(skew * 0.5, -depth * 0.5, halfW + thick + 1.2, height * 0.55 + 1.8, 'crag', height * 0.5, 50);
+  // Flank outcrops of mixed size, further out on a randomly leaning side.
+  const flank = 4 + Math.round(h(55) * 3);
+  for (let i = 0; i < flank; i++) {
+    const side = h(56 + i) > 0.45 ? 1 : -1;
+    add(side * (halfW + 4 + h(60 + i) * 6), -1 - h(64 + i) * 7, 1.8 + h(68 + i) * 2.8, 2.4 + h(72 + i) * 3.8, i % 2 ? 'boulder' : 'crag', -1, 60 + i);
+  }
+  // Boulders and growth that hide more or less of the way in.
+  const hide = Math.round(1 + hidden * 4);
+  for (let i = 0; i < hide; i++) {
+    const side = h(80 + i) > 0.5 ? 1 : -1;
+    add(side * (halfW + 0.8 + h(84 + i) * 2.4), 1.6 + h(88 + i) * 3.8, 0.7 + h(92 + i) * 0.9, 0.9 + h(96 + i) * 1.1, 'boulder', -0.3, 80 + i);
+  }
+  if (hidden > 0.55) {
+    const side = h(100) > 0.5 ? 1 : -1;
+    add(side * (halfW * 0.7), 2.4, 1.7, 2.1, 'rock', -0.2, 100);   // a fallen slab you squeeze past
+  }
+  // Rubble fallen across the floor of the mouth (never solid).
+  for (let i = 0; i < 7; i++) add((h(110 + i) - 0.5) * 2 * (halfW - 0.4), 0.3 + h(118 + i) * 5.4, 0.18 + h(126 + i) * 0.34, 0.18 + h(134 + i) * 0.3, i % 3 === 0 ? 'rock' : 'pebble', -0.05, 110 + i);
+  const ferns = Array.from({ length: 4 + Math.round(hidden * 5) }, (_, i) => ({ u: (i % 2 ? 1 : -1) * (halfW + 0.6 + h(140 + i) * 3.6), w: 0.4 + h(150 + i) * 4.4, s: 0.8 + h(160 + i) * 0.9 }));
+  const vines = Array.from({ length: 3 + Math.round(h(170) * 5) }, (_, i) => (h(171 + i) - 0.5) * 1.7 * halfW);
+  return { style, halfW, height, depth, exp, skew, thick, rocks, ferns, vines };
+}
 
 function entranceFrame(x: number, z: number, yaw: number) {
   const c = Math.cos(yaw), s = Math.sin(yaw);
@@ -236,54 +322,19 @@ function entranceFrame(x: number, z: number, yaw: number) {
   return { at: (u: number, w: number) => ({ x: x + u * c + w * s, z: z - u * s + w * c }) };
 }
 
-function buildEntrance(cx: number, cz: number, yaw: number, padY: number, lowY: number, hidden: number, seed: number): { parts: PoiPart[]; solids: { x: number; z: number; r: number }[] } {
-  const out: PoiPart[] = [], solids: { x: number; z: number; r: number }[] = [];
+/** Collision for the entrance: the side walls of the recess, the back wall and the big rocks of the face. */
+function buildEntrance(cx: number, cz: number, yaw: number, m: Mouth): { solids: { x: number; z: number; r: number }[] } {
+  const solids: { x: number; z: number; r: number }[] = [];
   const f = entranceFrame(cx, cz, yaw);
-  const h = (i: number, salt: number): number => hash(i, salt, seed);
-  const add = (shape: PoiPart['shape'], u: number, w: number, sx: number, sy: number, sz: number, color: string, o: { yaw?: number; lift?: number; solid?: number; base?: number } = {}) => {
-    const p = f.at(u, w);
-    const y = (o.base ?? groundY(p.x, p.z) - 0.2) + (o.lift ?? 0);
-    out.push({ shape, x: p.x, y, z: p.z, sx, sy, sz, yaw: yaw + (o.yaw ?? 0), color });
-    if (o.solid) solids.push({ x: p.x, z: p.z, r: o.solid });
-  };
-  const gap = 1.5 + 0.3 * (1 - hidden);           // half-width of the way in
-  const wallH = 3.5, D = RECESS.depth;
-  // Recess: dark floor pad, two side walls, roof slab, black back wall: a tunnel you can see into.
-  add('box', 0, -D / 2, gap * 2 + 0.2, 0.25, D, COL.dark, { base: padY - 0.25 + 0.03 });
-  for (const side of [-1, 1]) {
-    add('box', side * (gap + 0.5), -D / 2, 1.0, wallH, D + 0.4, side > 0 ? COL.stoneDark : COL.stoneDeep, { base: lowY - 0.4 });
-    for (let k = 0; k < 5; k++) solids.push(entPoint(f, side * (gap + 0.55), -0.4 - k * 1.2, 0.62));
+  for (const side of [-1, 1]) for (let w = -0.4; w > -m.depth - 0.3; w -= 1.2) solids.push(entPoint(f, side * (m.halfW + 0.55), w, 0.62));
+  for (let u = 0; u <= m.halfW; u += 2.4) for (const sg of u === 0 ? [1] : [-1, 1]) solids.push(entPoint(f, sg * u, -m.depth - 0.7, 1.6));
+  // The face's big rocks (not the rubble and not the mass behind the back wall).
+  for (const r of m.rocks) if (r.kind !== 'pebble' && r.r >= 0.6 && r.w > -m.depth - 0.5 && (Math.abs(r.u) > m.halfW + 0.3 || r.lift > 1)) {
+    // A roof / lintel rock is above head height: it never blocks the walk. Only rocks that stand on the ground do.
+    if (r.lift > 1) continue;
+    solids.push(entPoint(f, r.u, r.w, r.r * 0.78));
   }
-  add('box', 0, -D / 2 - 0.1, gap * 2 + 1.8, 1.1, D + 0.6, COL.stoneDark, { base: padY + wallH - 0.15 });
-  add('box', 0, -D - 0.1, gap * 2 + 1.0, wallH + 0.8, 0.5, COL.black, { base: padY });
-  solids.push(entPoint(f, 0, -D - 0.7, 1.6));
-  // The face of the rock: two buttresses, a lintel, and the mound the cave is dug into.
-  const bw = gap + 2.2;
-  add('rock', -bw, 0.3, 3.8, 5.2, 3.6, COL.stoneDark, { base: lowY - 0.5, solid: 2.0 });
-  add('rock', bw, 0.1, 3.6, 4.6, 3.4, COL.stone, { base: lowY - 0.5, solid: 1.9 });
-  add('rock', 0, -0.6, gap * 2 + 5.6, 2.4, 4.4, COL.stoneDark, { base: padY + wallH - 0.3 });
-  add('rock', 0, -D - 1.6, 12 + 4 * h(1, 1), 8.2, 9.5, COL.stone, { base: lowY - 1 });
-  solids.push(entPoint(f, 0, -D - 3.6, 3.2), entPoint(f, -4.4, -D - 1, 2.4), entPoint(f, 4.4, -D - 1, 2.4));
-  add('rock', -bw - 3.4, -2.8, 6.4, 5.4, 6.2, COL.stone, { base: lowY - 0.8, solid: 2.8 });
-  add('rock', bw + 3.2, -3.2, 6.8, 5.8, 6.0, COL.stoneDark, { base: lowY - 0.8, solid: 3.0 });
-  // Variety: boulders, ferns and a leaning rock that hide more or less of the mouth.
-  const hide = Math.round(1 + hidden * 4);
-  for (let i = 0; i < hide; i++) {
-    const side = h(i, 3) > 0.5 ? 1 : -1;
-    add('rock', side * (gap + 0.9 + h(i, 4) * 2.2), 1.2 + h(i, 5) * 3.6, 1.1 + h(i, 6) * 1.5, 0.9 + h(i, 7) * 1.1, 1.1 + h(i, 8) * 1.4, i % 2 ? COL.stone : COL.moss, { solid: i < 2 ? 0.9 : 0 });
-  }
-  if (hidden > 0.55) {
-    // A fallen slab leaning across the approach: the way in is a squeeze past it.
-    const side = h(2, 9) > 0.5 ? 1 : -1;
-    add('box', side * (gap + 0.15), 2.0, 2.8, 2.3, 0.7, COL.stoneDark, { yaw: side * 0.75, base: lowY - 0.2, solid: 0.6 });
-  }
-  const bushes = 3 + Math.round(hidden * 5);
-  for (let i = 0; i < bushes; i++) {
-    const side = i % 2 ? 1 : -1;
-    add('cone', side * (gap + 1.2 + h(i, 11) * 3.4), 0.4 + h(i, 12) * 4, 1.3 + h(i, 13), 1.1 + h(i, 14) * 0.8, 1.3 + h(i, 15), i % 3 === 0 ? COL.moss : COL.fern);
-  }
-  for (let i = 0; i < 4; i++) add('rock', (h(i, 21) - 0.5) * 8, 2 + h(i, 22) * 5, 0.4 + h(i, 23) * 0.5, 0.3, 0.4 + h(i, 24) * 0.5, COL.stone);
-  return { parts: out, solids };
+  return { solids };
 }
 /** A point `d` metres from node a toward node b. */
 function along(a: { x: number; z: number }, b: { x: number; z: number }, d: number): { x: number; z: number } { const l = Math.hypot(b.x - a.x, b.z - a.z) || 1; return { x: a.x + (b.x - a.x) / l * d, z: a.z + (b.z - a.z) / l * d }; }
@@ -294,10 +345,11 @@ export function caveEntrancePadY(x: number, z: number): number | null {
   for (const def of ISLANDS) {
     if (Math.abs(x - def.x) > def.radius * 1.3 || Math.abs(z - def.z) > def.radius * 1.3) continue;
     for (const c of cavesOf(def.id)) {
-      if (Math.abs(x - c.x) > 9 || Math.abs(z - c.z) > 9) continue;
+      const reach = c.mouth.depth + 2;
+      if (Math.abs(x - c.x) > reach || Math.abs(z - c.z) > reach) continue;
       const dx = x - c.x, dz = z - c.z, s = Math.sin(c.yaw), co = Math.cos(c.yaw);
       const u = dx * co - dz * s, w = dx * s + dz * co;
-      if (Math.abs(u) <= RECESS.halfW + 0.2 && w <= 0.3 && w >= -RECESS.depth - 0.4) return c.padY;
+      if (Math.abs(u) <= c.mouth.halfW + 0.2 && w <= 0.3 && w >= -c.mouth.depth - 0.4) return c.padY;
     }
   }
   return null;
@@ -318,7 +370,7 @@ function roughness(x: number, z: number, r: number): { dev: number; min: number;
 interface Site { x: number; z: number; yaw: number; padY: number; lowY: number }
 
 /** Best spot for an entrance: dry, a flat step to stand on, ground rising behind it (a hillside to dig into). */
-function findSite(def: IslandDef, spec: CaveSpec, si: number, settlements: Settlement[], pois: Poi[], taken: { x: number; z: number }[]): Site | null {
+function findSite(def: IslandDef, spec: CaveSpec, si: number, mouth: Mouth, settlements: Settlement[], pois: Poi[], taken: { x: number; z: number }[]): Site | null {
   const pier = settlements[0]?.buildings.find(b => b.kind === 'dock');
   const avoid: { x: number; z: number; r: number }[] = [];
   for (const o of Object.values(ZONE_OFFSETS)) avoid.push({ x: def.x + o.dx, z: def.z + o.dz, r: o.r });
@@ -340,19 +392,19 @@ function findSite(def: IslandDef, spec: CaveSpec, si: number, settlements: Settl
       let bestYaw = 0, bestRise = -1e9;
       for (let d = 0; d < 12; d++) {
         const yaw = (d / 12) * TAU, ox = Math.sin(yaw), oz = Math.cos(yaw);
-        const rise = groundY(x - ox * 9, z - oz * 9) - g;
+        const rise = groundY(x - ox * (mouth.depth + 3), z - oz * (mouth.depth + 3)) - g;
         if (rise > bestRise) { bestRise = rise; bestYaw = yaw; }
       }
       const ox = Math.sin(bestYaw), oz = Math.cos(bestYaw);
-      const front = roughness(x + ox * 2.5, z + oz * 2.5, 2.4);
+      const front = roughness(x + ox * 2.5, z + oz * 2.5, 2.4 + mouth.halfW * 0.4);
       // The recess footprint and the approach must be dry and fairly flat.
       let lo = 1e9, hi = -1e9;
-      for (let w = -RECESS.depth; w <= 4; w += 1.1) for (const u of [-2.4, 0, 2.4]) {
+      for (let w = -mouth.depth; w <= 4; w += 1.1) for (const u of [-mouth.halfW, 0, mouth.halfW]) {
         const px = x + u * Math.cos(bestYaw) + w * ox, pz = z - u * Math.sin(bestYaw) + w * oz, gg = groundY(px, pz);
         lo = Math.min(lo, gg); hi = Math.max(hi, gg);
       }
       const flat = hi - lo;
-      const maxFlat = level === 0 ? 0.8 : level === 1 ? 1.5 : 2.6, minRise = level === 0 ? 1.2 : level === 1 ? 0.3 : -9;
+      const maxFlat = level === 0 ? 1.0 : level === 1 ? 1.8 : 3.0, minRise = level === 0 ? 1.2 : level === 1 ? 0.3 : -9;
       if (lo < 0.6 || flat > maxFlat || bestRise < minRise || front.min < 0.5) continue;
       const score = Math.min(bestRise, 4) - flat * 1.2 + hash(k, 903 + si, def.seed) * 0.2;
       if (!best || score > best.score) best = { x, z, yaw: bestYaw, padY: hi + 0.04, lowY: lo, score };
@@ -363,22 +415,25 @@ function findSite(def: IslandDef, spec: CaveSpec, si: number, settlements: Settl
 }
 
 /** One cave's interior, entrance data, treasure and wildlife. */
-function buildCave(def: IslandDef, spec: CaveSpec, si: number, site: Site, slot: number): { cave: CaveDef; parts: PoiPart[]; solids: { x: number; z: number; r: number }[] } {
+const caveSeed = (def: IslandDef, si: number): number => def.seed * 131 + si * 17 + 5;
+
+function buildCave(def: IslandDef, spec: CaveSpec, si: number, site: Site, slot: number, mouth: Mouth): { cave: CaveDef; parts: PoiPart[]; solids: { x: number; z: number; r: number }[] } {
   const id = `${def.id}.${spec.key}`;
-  const seed = def.seed * 131 + si * 17 + 5;
+  const seed = caveSeed(def, si);
   const tpl = TEMPLATES[spec.template]!;
   const origin = { x: SLOT_X0 + SLOT_DX * slot, z: SLOT_Z };
-  const nodes = tpl.nodes.map(n => ({ x: origin.x + n.u, z: origin.z + n.v, r: n.r }));
+  // The tunnel behind the mouth is as wide as the mouth: the first two chambers open up to match it.
+  const nodes = tpl.nodes.map((n, i) => ({ x: origin.x + n.u, z: origin.z + n.v, r: i === 0 ? Math.max(n.r, Math.min(4.6, mouth.halfW * 0.92)) : i === 1 ? Math.max(n.r, Math.min(4.2, mouth.halfW * 0.78)) : n.r }));
   const f = entranceFrame(site.x, site.z, site.yaw);
-  const enterP = f.at(0, -RECESS.depth + 1.1), outP = f.at(0, 4.2);
-  const ent = buildEntrance(site.x, site.z, site.yaw, site.padY, site.lowY, spec.hidden, seed);
+  const enterP = f.at(0, -mouth.depth + 1.1), outP = f.at(0, 4.2 + mouth.halfW * 0.4);
+  const ent = buildEntrance(site.x, site.z, site.yaw, mouth);
   let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
   for (const n of nodes) { x0 = Math.min(x0, n.x - n.r - 4); x1 = Math.max(x1, n.x + n.r + 4); z0 = Math.min(z0, n.z - n.r - 4); z1 = Math.max(z1, n.z + n.r + 4); }
   const cave: CaveDef = {
     id, islandId: def.id, name: spec.name, blurb: spec.blurb, template: spec.template,
-    x: site.x, z: site.z, yaw: site.yaw, enter: { x: enterP.x, z: enterP.z, r: 1.15 }, outside: outP, padY: site.padY,
+    x: site.x, z: site.z, yaw: site.yaw, enter: { x: enterP.x, z: enterP.z, r: 1.15 + mouth.halfW * 0.22 }, outside: outP, padY: site.padY,
     origin, spawn: along(nodes[0]!, nodes[1]!, 3.6), exit: { x: nodes[0]!.x, z: nodes[0]!.z, r: 1.1 },
-    baseY: BASE_Y, nodes, edges: tpl.edges, pool: null, containers: [], creatures: [], snakes: [], parts: ent.parts, solids: ent.solids, decor: [], bounds: { x0, z0, x1, z1 }, seed, hidden: spec.hidden >= 0.55,
+    baseY: BASE_Y, nodes, edges: tpl.edges, pool: null, containers: [], creatures: [], snakes: [], mouth, parts: [], solids: ent.solids, decor: [], bounds: { x0, z0, x1, z1 }, seed, hidden: spec.hidden >= 0.55,
   };
   if (tpl.pool !== undefined) {
     const n = nodes[tpl.pool]!;
@@ -445,8 +500,7 @@ function buildCave(def: IslandDef, spec: CaveSpec, si: number, site: Site, slot:
     cave.decor.push({ kind: i % 3 === 0 ? 'bones' : i % 3 === 1 ? 'moss' : 'barrel', x: p.x, z: p.z, yaw: hash(i, 3, seed) * TAU });
   });
   if (cave.pool) cave.decor.push({ kind: 'moss', x: cave.pool.x + cave.pool.r + 0.8, z: cave.pool.z, yaw: 0 });
-  const parts = ent.parts;
-  return { cave, parts, solids: ent.solids };
+  return { cave, parts: [], solids: ent.solids };
 }
 
 /** Place every cave of one island on its generated ground (settlements and POIs are read, never changed). */
@@ -455,10 +509,12 @@ function placeCaves(def: IslandDef, settlements: Settlement[], pois: Poi[]): Cav
   const caves: CaveDef[] = [];
   const taken: { x: number; z: number }[] = [];
   specs.forEach((spec, si) => {
-    const site = findSite(def, spec, si, settlements, pois, taken);
+    const slot = SLOTS.indexOf(`${def.id}.${spec.key}`);
+    const mouth = mouthFor(caveSeed(def, si), spec.hidden, slot);
+    const site = findSite(def, spec, si, mouth, settlements, pois, taken);
     if (!site) return;
     taken.push(site);
-    caves.push(buildCave(def, spec, si, site, SLOTS.indexOf(`${def.id}.${spec.key}`)).cave);
+    caves.push(buildCave(def, spec, si, site, slot, mouth).cave);
   });
   return caves;
 }
@@ -552,7 +608,8 @@ export function stepCaveWalker(x: number, z: number, radius = 0.5): CaveStep {
   for (const def of ISLANDS) {
     if (Math.abs(x - def.x) > def.radius * 1.3 || Math.abs(z - def.z) > def.radius * 1.3) continue;
     for (const c of cavesOf(def.id)) {
-      if (Math.abs(x - c.x) > 16 || Math.abs(z - c.z) > 16) continue;
+      const reach = c.mouth.depth + c.mouth.halfW + 14;
+      if (Math.abs(x - c.x) > reach || Math.abs(z - c.z) > reach) continue;
       for (let pass = 0; pass < 2; pass++) for (const o of c.solids) {
         const dx = x - o.x, dz = z - o.z, r = o.r + radius, d = Math.hypot(dx, dz);
         if (d < r) { const ux = d > 1e-6 ? dx / d : 1, uz = d > 1e-6 ? dz / d : 0; x = o.x + ux * r; z = o.z + uz * r; }

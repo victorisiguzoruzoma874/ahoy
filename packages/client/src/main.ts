@@ -18,6 +18,8 @@ if (new URLSearchParams(location.search).get('cast') === '1') {
   import('./world/characters/viewer').then(m => m.createCastViewer());
 } else if (new URLSearchParams(location.search).get('ships') === '1') {
   import('./world/ship-viewer').then(m => m.createShipViewer());
+} else if (new URLSearchParams(location.search).get('treelab') === '1') {
+  import('./world/tree-lab').then(m => m.createTreeLab());
 } else if (new URLSearchParams(location.search).get('island')) {
   import('./world/island-viewer').then(m => m.createIslandViewer());
 } else {

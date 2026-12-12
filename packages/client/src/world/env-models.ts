@@ -49,7 +49,11 @@ export async function fetchGlb(url: string): Promise<THREE.Group | null> {
 
 // ───────── Trees ─────────
 
-export interface TreeModel { trunk: THREE.BufferGeometry; leaves: THREE.BufferGeometry; triangles: number }
+export interface TreeModel {
+  trunk: THREE.BufferGeometry; leaves: THREE.BufferGeometry; triangles: number;
+  /** Fruit / cones / coconuts / berries (the procedural trees: world/tree-models.ts); the Blender models have none. */
+  fruit?: THREE.BufferGeometry;
+}
 /** Tree models per detail tier: `full` for high graphics, `mid` for medium, `low` for low. */
 export interface TreeModels { full: Record<TreeKind, TreeModel[]>; mid: Record<TreeKind, TreeModel[]>; low: Record<TreeKind, TreeModel[]> }
 export type TreeTier = keyof TreeModels;
