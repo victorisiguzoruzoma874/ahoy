@@ -93,6 +93,9 @@ export class Store {
   history: Snapshot[] = [];
   /** Smooth server clock estimated from snapshot timing: use clock.serverNow(now) instead of serverTime + age. */
   readonly clock = new SnapshotClock(1000 / SNAPSHOT_RATE);
+  /** Smoothed round-trip time to the server (ms), from ping/pong every 2 s. */
+  rttMs = 150;
+  private rttSamples = 0;
   /** Smoothed server time now (ms), or null before the first snapshot of a voyage. */
   serverNow(now = performance.now()): number | null { return this.snapshot && this.clock.synced ? this.clock.serverNow(now) : null; }
   private clearSnapshots(): void {
@@ -222,7 +225,11 @@ export class Store {
         this.chat.push({ channel: msg.channel, from: msg.from, text: msg.text, at: Date.now() });
         if (this.chat.length > 50) this.chat.shift();
         break;
-      case 'pong': return;
+      case 'pong': {
+        const rtt = performance.now() - msg.now;
+        if (rtt >= 0 && rtt < 5000) this.rttMs = this.rttSamples++ === 0 ? rtt : this.rttMs * 0.75 + rtt * 0.25;
+        return;
+      }
     }
     this.emit();
   }

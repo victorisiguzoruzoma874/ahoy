@@ -25,6 +25,7 @@ export function serverUrl(): string {
 export class Connection {
   private ws: WebSocket | null = null;
   private retry = 0;
+  private pinger: ReturnType<typeof setInterval> | null = null;
   constructor(private store: Store) {}
 
   get playerName(): string { return safeGet(NAME_KEY) ?? ''; }
@@ -38,6 +39,11 @@ export class Connection {
       let name = safeGet(NAME_KEY);
       if (!name) { name = `Pirate${Math.floor(Math.random() * 9000 + 1000)}`; safeSet(NAME_KEY, name); }
       this.send({ t: 'hello', v: PROTOCOL_VERSION, name, token: safeGet(TOKEN_KEY) ?? undefined });
+      // Round-trip time for local prediction (store.rttMs; e.g. world/helm-predict.ts).
+      if (this.pinger) clearInterval(this.pinger);
+      const ping = () => this.send({ t: 'ping', now: performance.now() });
+      ping();
+      this.pinger = setInterval(ping, 2000);
     };
     ws.onmessage = (ev) => {
       let msg: ServerMessage;
@@ -46,6 +52,7 @@ export class Connection {
       this.store.handle(msg);
     };
     ws.onclose = () => {
+      if (this.pinger) { clearInterval(this.pinger); this.pinger = null; }
       this.store.setStatus('disconnected');
       const delay = Math.min(10000, 500 * 2 ** this.retry++);
       setTimeout(() => this.connect(), delay);

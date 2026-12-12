@@ -213,12 +213,13 @@ export class Game {
   /** Handle a decoded message (re-validated defensively, so tests may pass arbitrary objects). */
   handle(conn: Conn, input: ClientMessage | unknown): void {
     if (!this.conns.has(conn)) return;
-    if (conn.authPending) { conn.send({ t: 'error', message: 'Account operation in progress' }); return; }
     const parsed = validate(input);
+    // Pings carry no account state: answer them even mid-login (the client measures RTT every 2 s).
+    if (parsed.ok && parsed.msg.t === 'ping') { conn.send({ t: 'pong', now: parsed.msg.now, serverTime: this.now() }); return; }
+    if (conn.authPending) { conn.send({ t: 'error', message: 'Account operation in progress' }); return; }
     if (!parsed.ok) { conn.send({ t: 'error', message: parsed.error }); return; }
     const msg = parsed.msg;
     try {
-      if (msg.t === 'ping') { conn.send({ t: 'pong', now: msg.now, serverTime: this.now() }); return; }
       if (msg.t === 'hello') { this.onHello(conn, msg); return; }
       const player = conn.playerId ? this.players.get(conn.playerId) : undefined;
       if (!player) { conn.send({ t: 'error', message: 'Say hello first' }); return; }

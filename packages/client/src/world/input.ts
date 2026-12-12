@@ -385,5 +385,7 @@ export class SailingInput {
 
   /** Locally-held sail level (for the world to show immediate feedback on the own ship). */
   get localSail(): SailLevel { return this.sail; }
+  /** The steer the server was last sent (−1..1), for local helm prediction (world/helm-predict.ts). */
+  get sentSteer(): number { return this.lastSent?.steer ?? 0; }
   get atHelm(): boolean { const y = this.store.snapshot?.you; return y?.station === 'helm' && !y.swimmer && (!y.deck || y.deck.spot !== null); }
 }
