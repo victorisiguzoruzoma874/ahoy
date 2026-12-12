@@ -18,6 +18,7 @@ export * from './rules/seize.js';
 export * from './campaign.js';
 export * from './islands.js';
 export * from './settlements.js';
+export * from './hushwater.js';
 export * from './island-pois.js';
 export * from './island-scatter.js';
 export * from './fauna.js';

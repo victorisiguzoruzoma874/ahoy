@@ -44,6 +44,8 @@ export interface Poi {
 
 interface Spec {
   key: string; kind: PoiKind; name: string; blurb: string;
+  /** A variant of the kind's scenery (the haunted island's gallows, stone ring and bare wreck). */
+  look?: 'gallows' | 'ring' | 'skeleton';
   /** Distance from the island centre as a fraction of the shoreline. */
   rel: [number, number];
   /** Acceptable ground height (m above the sea). Defaults to dry land away from the beach. */
@@ -67,7 +69,7 @@ const SPECS: Record<string, Spec[]> = {
   sleepers_isle: [
     { key: 'barrow', kind: 'graves', name: 'Bearers\' Barrow', blurb: 'Rows of weathered markers for the earlier bearers. None of the names are finished.', rel: [0.2, 0.55], prefer: 'flat', radius: 13 },
     { key: 'chapel', kind: 'ruin', name: 'Drowned Chapel', blurb: 'A chapel the tide never quite reached, and never quite left alone.', rel: [0.4, 0.7], prefer: 'flat', radius: 12 },
-    { key: 'echo_hollow', kind: 'cave', name: 'Hollow of Echoes', blurb: 'A cave that answers a half-second late.', rel: [0.15, 0.85], prefer: 'steep', radius: 8 },
+    { key: 'hushfall_crags', kind: 'cliff', name: 'Hushfall Crags', blurb: 'Grey rock faces above the plain. Somewhere behind them the water never stops falling.', rel: [0.3, 0.7], prefer: 'steep', radius: 12 },
     { key: 'mourners_cairn', kind: 'lookout', name: 'Mourner\'s Cairn', blurb: 'A cairn of grey stones on the highest ground, built one stone per lost bearer.', rel: [0.05, 0.4], prefer: 'high', radius: 8 },
     { key: 'still_cove', kind: 'cove', name: 'Still Cove', blurb: 'A cove of glassy water. Nothing washes up here that was not left.', rel: [0.82, 0.96], y: [0.8, 2.4], prefer: 'coast', radius: 11 },
     { key: 'lantern_wreck', kind: 'wreckage', name: 'Wreck of the Lantern', blurb: 'A small brig that ran aground in the calm. Her lantern was lit when they found her.', rel: [0.78, 0.94], y: [0.8, 2.4], prefer: 'coast', radius: 11 },
@@ -85,6 +87,11 @@ const SPECS: Record<string, Spec[]> = {
     { key: 'windcut_cliffs', kind: 'cliff', name: 'Windcut Cliffs', blurb: 'Sheer faces of dark rock. Gulls nest on every ledge.', rel: [0.5, 0.8], prefer: 'steep', radius: 12 },
     { key: 'old_beacon', kind: 'ruin', name: 'Old Beacon Ruins', blurb: 'The footings of a signal beacon, long dark.', rel: [0.3, 0.6], prefer: 'flat', radius: 10 },
     { key: 'hermit_camp', kind: 'camp', name: 'Hermit\'s Camp', blurb: 'A tidy camp under an overhang. Whoever lives here listens more than they talk.', rel: [0.4, 0.75], prefer: 'flat', radius: 8 },
+    // The haunting: the dead of Whisper Steps, and the things that were done to them.
+    { key: 'unnamed_field', kind: 'graves', name: 'The Unnamed Field', blurb: 'Rows of weathered markers on the hillside, every name worn smooth. There are more markers than there were ever crews.', rel: [0.3, 0.62], prefer: 'flat', radius: 12 },
+    { key: 'hangmans_rise', kind: 'ruin', look: 'gallows', name: 'Hangman\'s Rise', blurb: 'A gallows on the open hill, its rope still turning though there is no wind to turn it.', rel: [0.45, 0.8], prefer: 'high', radius: 8 },
+    { key: 'listening_ring', kind: 'ruin', look: 'ring', name: 'The Listening Ring', blurb: 'Standing stones leaning inward as if to hear something in the middle. Nothing grows inside the circle.', rel: [0.2, 0.55], prefer: 'flat', radius: 10 },
+    { key: 'bone_hull', kind: 'wreckage', look: 'skeleton', name: 'The Bone Hull', blurb: 'The ribs of a ship picked clean, still pointing at the harbour she never reached.', rel: [0.7, 1.0], y: [0.7, 3.0], prefer: 'coast', radius: 11 },
   ],
   crescent_bay: [
     { key: 'turtle_beach', kind: 'resource', name: 'Turtle Nesting Beach', blurb: 'Scooped nests above the tideline. Give them room.', rel: [0.8, 0.95], y: [0.8, 2.2], prefer: 'coast', radius: 12 },
@@ -118,7 +125,7 @@ const COL = {
 };
 
 /** The scenery of one site: pure, deterministic, local layout rotated by the site's yaw. */
-function buildParts(p: { kind: PoiKind; x: number; z: number; yaw: number; radius: number; seed: number }): PoiPart[] {
+function buildParts(p: { kind: PoiKind; x: number; z: number; yaw: number; radius: number; seed: number; look?: Spec['look'] }): PoiPart[] {
   const out: PoiPart[] = [];
   const c = Math.cos(p.yaw), s = Math.sin(p.yaw);
   const h = (i: number, salt: number): number => hash(i, salt, p.seed);
@@ -134,6 +141,28 @@ function buildParts(p: { kind: PoiKind; x: number; z: number; yaw: number; radiu
   const R = p.radius;
   switch (p.kind) {
     case 'ruin': {
+      if (p.look === 'gallows') {
+        // Two posts and a crossbeam on a plank platform, a noose and a toppled stool.
+        add('box', 0, 0, 3.4, 0.5, 2.6, COL.woodDark);
+        for (const sx of [-1, 1]) add('cyl', sx * 1.3, 0, 0.32, 4.6, 0.32, COL.woodDark, { solid: true, lift: 0.4 });
+        add('box', 0, 0, 3.2, 0.3, 0.3, COL.woodDark, { lift: 4.7 });
+        add('cyl', 0.2, 0, 0.07, 1.7, 0.07, COL.canvas, { lift: 3.0 });
+        add('cyl', 0.2, 0, 0.5, 0.12, 0.5, COL.canvas, { lift: 2.9 });
+        add('box', 2.2, 1.6, 0.6, 0.5, 0.6, COL.wood, { tilt: 1.3, yaw: 0.7 });
+        add('box', 0, -2.4, 1.2, 0.7, 0.3, COL.stoneDark, { yaw: 0.2 });
+        break;
+      }
+      if (p.look === 'ring') {
+        // Stones leaning inward round a bare circle, one fallen, a flat slab in the middle.
+        const n = 9;
+        for (let i = 0; i < n; i++) {
+          const a = (i / n) * TAU + (h(i, 1) - 0.5) * 0.2, rr = R * 0.42;
+          const fallen = i === 3;
+          add('box', Math.cos(a) * rr, Math.sin(a) * rr, 0.9 + h(i, 2) * 0.5, fallen ? 0.7 : 2.0 + h(i, 3) * 1.6, 0.6, i % 2 ? COL.stone : COL.stoneDark, { yaw: -a, tilt: fallen ? 1.35 : 0.14 + h(i, 4) * 0.12, solid: !fallen });
+        }
+        add('box', 0, 0, 1.8, 0.35, 1.1, COL.stoneDark, {});
+        break;
+      }
       // Broken walls round a square with a pillar at each corner, and rubble inside.
       const half = R * 0.45;
       for (let i = 0; i < 4; i++) {
@@ -155,6 +184,18 @@ function buildParts(p: { kind: PoiKind; x: number; z: number; yaw: number; radiu
       break;
     }
     case 'wreckage': {
+      if (p.look === 'skeleton') {
+        // Bare ribs and a long keel, a snapped mast and nothing else: the ship has been picked clean.
+        add('box', 0, 0, 0.6, 0.5, R * 1.7, COL.woodDark, { tilt: 0.05 });
+        for (let i = 0; i < 11; i++) {
+          const v = (i - 5) * (R * 0.15), side = i % 2 ? 1 : -1, hh = 3.8 - Math.abs(i - 5) * 0.5 - h(i, 1) * 0.6;
+          add('box', side * 1.5, v, 0.3, Math.max(1, hh), 0.4, i % 3 ? COL.wood : COL.woodDark, { yaw: side * 0.1, tilt: side * (0.45 + h(i, 2) * 0.2) });
+          if (i % 2 === 0) add('box', -side * 1.5, v + 0.7, 0.3, Math.max(0.8, hh * 0.6), 0.4, COL.woodDark, { yaw: -side * 0.1, tilt: -side * 0.55 });
+        }
+        add('cyl', 0.4, R * 0.35, 0.5, 5.2, 0.5, COL.woodDark, { tilt: 0.25 });
+        add('cyl', 2.6, -R * 0.2, 0.4, R * 0.7, 0.4, COL.wood, { tilt: 1.45, yaw: 0.4 });
+        break;
+      }
       // A beached hull: keel, ribs fanning out, a mast lying across, barrels and crates.
       add('box', 0, 0, 0.7, 0.6, R * 1.3, COL.woodDark, { tilt: 0.08 });
       for (let i = 0; i < 7; i++) {
@@ -288,7 +329,7 @@ export function placePois(def: IslandDef, settlements: Settlement[]): Poi[] {
     const toCentre = Math.atan2(def.x - best.x, def.z - best.z);
     const yaw = sp.prefer === 'coast' || sp.kind === 'cave' || sp.kind === 'cliff' ? toCentre + Math.PI : toCentre;
     const seed = def.seed * 31 + si;
-    const parts = buildParts({ kind: sp.kind, x: best.x, z: best.z, yaw, radius: sp.radius, seed });
+    const parts = buildParts({ kind: sp.kind, x: best.x, z: best.z, yaw, radius: sp.radius, seed, look: sp.look });
     out.push({
       id: `${def.id}.${sp.key}`, islandId: def.id, kind: sp.kind, name: sp.name, blurb: sp.blurb,
       x: best.x, z: best.z, y: groundY(best.x, best.z), radius: sp.radius, yaw, parts,

@@ -216,9 +216,12 @@ export class IslandWeatherFx {
   }
 
   private updateMist(t: number, w: IslandWeather, sky: AtmosphereState): void {
-    const mistA = clamp01(w.mist) * (0.22 + 0.2 * (1 - sky.daylight * 0.5));
+    let mistA = clamp01(w.mist) * (0.22 + 0.2 * (1 - sky.daylight * 0.5));
+    // Whisper Steps: a permanent cold mist that thickens at dusk and night.
+    const haunted = this.def.id === 'rumour_rock';
+    if (haunted) mistA = Math.max(mistA, 0.2 + 0.2 * (1 - smooth(0.12, 0.6, sky.daylight)));
     this.mistMat.opacity = mistA;
-    this.mistMat.color.set(sky.daylight > 0.4 ? '#e6ecef' : '#7d8ba6');
+    this.mistMat.color.set(haunted ? (sky.daylight > 0.4 ? '#b9c8cc' : '#5f7090') : sky.daylight > 0.4 ? '#e6ecef' : '#7d8ba6');
     for (const m of this.mist) {
       m.s.visible = mistA > 0.01;
       if (!m.s.visible) continue;

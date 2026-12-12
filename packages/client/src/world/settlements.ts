@@ -17,6 +17,7 @@ import type { Quality } from '../state/store';
 import { CHARACTER_HEIGHT, createCharacter, type Character, type Pose } from './characters';
 import { Mesher, hashStr } from './mesher';
 import { routineFade } from './islandlife';
+import { HAUNTED_ISLAND, ruinedBuilding } from './ruined-landing';
 import { buildingModelsNow, loadBuildingModels, type BuildingModel, type BuildingModels, type BuildingSlot } from './env-models';
 
 /** 0 = low (silhouettes only), 1 = medium (doors, windows, chimneys, props), 2 = high (rails, ladders, small details). */
@@ -302,7 +303,8 @@ export function placeBuildingModel(model: BuildingModel, b: Building, d: Detail,
 }
 
 /** The code-built building (no foundation pad): boxes, roofs and props, plus its fires, smoke and beacon points. */
-function proceduralBuilding(b: Building, d: Detail, o: BuildOut): void {
+function proceduralBuilding(b: Building, d: Detail, o: BuildOut, ruined = false): void {
+  if (ruined && ruinedBuilding(b, d, o)) return;   // Whisper Steps: the landing has fallen into ruin
   switch (b.kind) {
     case 'house': houseLike(b, o, d); break;
     case 'tavern': houseLike(b, o, d, { porch: true, sign: true }); break;
@@ -343,8 +345,9 @@ export function buildBuilding(b: Building, def: IslandDef, d: Detail, o: BuildOu
     const pd = padDepth(b);
     if (pd > 0.1) o.solid.box(0, -pd + 0.02, 0, b.w + 0.7, pd, b.d + 0.7, DIRT, STONE_DARK);
   }
-  const model = pickBuildingModel(models, b);
-  if (!model) { proceduralBuilding(b, d, o); return; }
+  const ruined = def.id === HAUNTED_ISLAND;
+  const model = ruined ? null : pickBuildingModel(models, b);
+  if (!model) { proceduralBuilding(b, d, o, ruined); return; }
   // Effects from the recipe (built into a scratch output that is thrown away), geometry from the model.
   const scratch = newBuildOut();
   scratch.solid.base(lx, by, lz, b.yaw); scratch.windows.base(lx, by, lz, b.yaw);
@@ -408,7 +411,7 @@ export function buildIslandBuildings(def: IslandDef, quality: Quality, models?: 
   const lay = islandLayout(def);
   const out = newBuildOut();
   let n = 0, modelled = 0;
-  for (const s of lay.settlements) for (const b of s.buildings) { buildBuilding(b, def, d, out, models); n++; if (pickBuildingModel(models, b)) modelled++; }
+  for (const s of lay.settlements) for (const b of s.buildings) { buildBuilding(b, def, d, out, models); n++; if (def.id !== HAUNTED_ISLAND && pickBuildingModel(models, b)) modelled++; }
   const paths = buildPaths(def, lay.paths);
   // Chimney smoke is a medium+ luxury; campfires and the beacon always glow.
   return {
@@ -629,6 +632,7 @@ export interface SettlementView {
 /** Build the meshes, effects and villagers of one island (island-local coordinates; the caller positions the group). */
 export function buildSettlementView(def: IslandDef, quality: Quality, models: BuildingModels | null | undefined = buildingModelsNow()): SettlementView {
   const b = buildIslandBuildings(def, quality, models ?? null);
+  const haunted = def.id === HAUNTED_ISLAND;   // Old Hesper's fire burns low and pale blue
   const group = new THREE.Group();
   group.name = `settlements:${def.id}`;
 
@@ -645,7 +649,7 @@ export function buildSettlementView(def: IslandDef, quality: Quality, models: Bu
 
   const fx: FxState = { fires: [], smoke: [], beacon: [] };
   const tex = glowTexture();
-  const fireMat = new THREE.SpriteMaterial({ map: tex, color: '#ff9a3c', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
+  const fireMat = new THREE.SpriteMaterial({ map: tex, color: haunted ? '#8fd4ff' : '#ff9a3c', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
   const smokeMat = new THREE.SpriteMaterial({ map: tex, color: '#b9b4ac', transparent: true, depthWrite: false, opacity: 0.35 });
   const lampMat = new THREE.SpriteMaterial({ map: tex, color: '#ffe9a8', transparent: true, blending: THREE.AdditiveBlending, depthWrite: false });
   const beamMat = new THREE.MeshBasicMaterial({ color: '#fff1c0', transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
@@ -700,7 +704,7 @@ export function buildSettlementView(def: IslandDef, quality: Quality, models: Bu
       fireMat.opacity = 0.55 + 0.45 * night;
       for (let i = 0; i < fx.fires.length; i++) {
         const s = fx.fires[i], f = 0.82 + 0.18 * Math.sin(t * 11 + i * 2.1) * Math.sin(t * 7.3 + i);
-        s.scale.setScalar(2.2 * f * (0.8 + 0.5 * night));
+        s.scale.setScalar(2.2 * f * (0.8 + 0.5 * night) * (haunted ? 0.42 : 1));
       }
       for (const m of fx.smoke) {
         const k = (t * 0.28 + m.phase) % 1;

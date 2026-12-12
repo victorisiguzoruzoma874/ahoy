@@ -12,6 +12,7 @@ import type { Quality } from '../state/store';
 import { buildForest, type ForestView } from './forest';
 import { buildSettlementView, type SettlementView } from './settlements';
 import { buildPoiView, type PoiView } from './poi-props';
+import { buildIslandExtras, type IslandExtra } from './island-extras';
 import { IslandWeatherFx } from './islandweather';
 import { currentSky, currentFlash, lampLevel } from './islandlife';
 import { LightPool, NightLife, type PooledSpot } from './nightlife';
@@ -21,6 +22,7 @@ import { GrassField } from './grass';
 import { LitterView } from './litter';
 import { ROCK_STYLES, realisticRock } from './rock-geometry';
 import { applySurfaceDetail } from './surface-detail';
+import { ashen } from './haunted-ground';
 
 /** Grid spacing (m) of the terrain mesh per quality. */
 /** Terrain grid spacing (m). Same on every level (fairness): a coarser grid smoothed away cliffs, coves and paths. */
@@ -45,6 +47,9 @@ const DRY_GRASS = new THREE.Color('#a7a456');
 const GRASS_LUSH = new THREE.Color('#3f7a33');
 const GRAVEL = new THREE.Color('#9b9283');
 const _t = new THREE.Color();
+const _rk = new THREE.Color();
+const STRATA_WARM = new THREE.Color('#9a8a72'), STRATA_COOL = new THREE.Color('#6f737a');
+const LICHEN_C = new THREE.Color('#98966a'), MOSS_C = new THREE.Color('#58703c');
 
 /** Where the ground is more than a smooth dome: the terrain bulge (m, landDetail) and the rock scatter's gravel (0..1). */
 export interface GroundExtra { detail: number; gravel: number; x: number; z: number; seed: number }
@@ -99,8 +104,26 @@ export function terrainColor(y: number, peak: number, slope: number, noise: numb
   // Stone: steep faces, bare outcrops on the high ground (patchy, not a grey cap), bare tops of mounds, gravel round rocks.
   const mound = sm(1.0, 1.7, detail) * (0.55 + fine * 0.45);
   const summit = sm(peak * 0.9, peak * 1.1, y + (mid - 0.5) * peak * 0.35) * (0.2 + 0.8 * sm(0.45, 0.7, big));
-  const rocky = Math.max(sm(0.5, 0.7, slope), summit, mound * 0.8);
-  if (rocky > 0) out.lerp(_t.copy(ROCK).lerp(ROCK_DARK, THREE.MathUtils.clamp(noise * 1.2, 0, 1) * 0.6), rocky);
+  let rocky = Math.max(sm(0.5, 0.7, slope), summit, mound * 0.8);
+  // Real mountains (peak >= 60 m): bare rock above ~55% of the peak, with a ragged tree line, and scree at the foot of steep faces.
+  const mtn = peak >= 60;
+  if (mtn) rocky = Math.max(rocky, sm(peak * 0.55, peak * 0.72, y + (mid - 0.5) * 9) * (0.6 + 0.4 * sm(0.35, 0.6, big)));
+  if (rocky > 0) {
+    out.lerp(_rk.copy(ROCK).lerp(ROCK_DARK, THREE.MathUtils.clamp(noise * 1.2, 0, 1) * 0.6), rocky);
+    if (rocky > 0.2) {
+      // Stratified rock: warm and cool bands by height (wobbling with the position), dark crevices, lichen and moss patches.
+      const k = Math.min(1, rocky) * (mtn ? 1 : 0.4);
+      const band = Math.sin(y * 1.25 + noise2(x / 23, z / 23, seed + 205) * 6) * 0.5 + 0.5;
+      out.lerp(band > 0.5 ? STRATA_WARM : STRATA_COOL, (0.12 + 0.2 * Math.abs(band - 0.5) * 2) * k);
+      const crack = 1 - Math.abs(2 * fine - 1);
+      out.multiplyScalar(1 - sm(0.8, 0.97, crack) * 0.28 * k);
+      const patch = noise2(x / 6.5, z / 6.5, seed + 206);
+      out.lerp(LICHEN_C, sm(0.64, 0.78, patch) * 0.4 * k * (1 - sm(0.8, 1, slope)));
+      out.lerp(MOSS_C, sm(0.6, 0.76, noise2(x / 11, z / 11, seed + 207)) * 0.55 * k * (1 - sm(0.6, 0.85, slope)) * (1 - sm(peak * 0.35, peak * 0.55, y)));
+    }
+    // Scree: loose grey stone fanned out at the foot of steep slopes.
+    if (mtn && slope > 0.3 && slope < 0.62 && y < peak * 0.6) out.lerp(_rk.copy(GRAVEL).lerp(ROCK, 0.35), sm(0.3, 0.45, slope) * (1 - sm(0.5, 0.62, slope)) * sm(0.45, 0.65, fine) * 0.6);
+  }
   if (gravel > 0) out.lerp(y < 1.4 ? _t.copy(GRAVEL).lerp(SAND, 0.35) : GRAVEL, Math.min(0.85, gravel));
   if (y >= 0.55) out.multiplyScalar(0.93 + noise * 0.12);
   if (masks) { masks.sand = sand; masks.dry = dry; masks.lush = lush; masks.soil = soil; masks.mud = mud; masks.rocky = rocky; masks.gravel = Math.min(1, gravel); }
@@ -153,6 +176,7 @@ export function buildTerrain(def: IslandDef, step: number): THREE.BufferGeometry
       const wx = def.x + pos[i * 3], wz = def.z + pos[i * 3 + 2];
       terrainColor(heights[i], def.peak, slope, noise2(wx / 9, wz / 9, def.seed + 31), c,
         { x: wx, z: wz, seed: def.seed, gravel: gravel(wx, wz), detail: heights[i] > 0 ? landDetail(def, wx, wz, islandRel(def, wx, wz)) : 0 }, mk);
+      if (def.id === 'rumour_rock') ashen(c);
       col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
       const o = i * GROUND_CHANNELS;
       cover[o] = mk.sand * 255; cover[o + 1] = mk.dry * 255; cover[o + 2] = mk.lush * 255; cover[o + 3] = mk.soil * 255;
@@ -281,6 +305,8 @@ interface IslandView {
   fx: IslandWeatherFx;
   night: NightLife;
   pois: PoiView;
+  /** Theme scenery of this island: palisade, mountain trail and waterfall, haunting (island-extras.ts). */
+  themed: IslandExtra[];
   terrainMat: THREE.MeshStandardMaterial;
   /** The Blender island model, once loaded (its geometries are owned by this view). */
   model?: THREE.Object3D;
@@ -402,6 +428,7 @@ export class IslandLayer {
     v.fx.dispose();
     v.night.dispose();
     v.pois.dispose();
+    for (const x of v.themed) x.dispose();
     v.grass.destroy();
     v.litter.dispose();
     v.terrainMat.dispose();
@@ -448,10 +475,12 @@ export class IslandLayer {
     const grass = new GrassField(def, grid, this.quality, fx.wind);
     const litter = new LitterView(def, grid, this.quality, fx.wind);
     fx.addWet(grass.material); fx.addWet(litter.material); fx.addWet(litter.swayMaterial);
+    const themed = buildIslandExtras(def, this.quality);
+    for (const x of themed) { group.add(x.group); for (const m of x.wetMaterials ?? []) fx.addWet(m); }
     group.add(forest.group, settle.group, pois.group, night.group, fx.group, grass.group, litter.group);
 
     this.scene.add(group);
-    return { def, group, terrain, grass, litter, extras, forest, settle, foam, shallows, quality: this.quality, fx, night, pois, terrainMat, decorMat, rocks, rocksFar: null, rockMat };
+    return { def, group, terrain, grass, litter, extras, forest, settle, foam, shallows, quality: this.quality, fx, night, pois, themed, terrainMat, decorMat, rocks, rocksFar: null, rockMat };
   }
 
   /**
@@ -557,6 +586,7 @@ export class IslandLayer {
       const wv = windVector(w.windDirection);
       v.settle.update(t, dt, focus, sky.daylight, { sky, wind: { x: wv.x, z: wv.z, strength: w.wind } });
       v.night.update(t, dt, close, sky.daylight, w.rain, w.wind);
+      for (const x of v.themed) x.update?.({ t, dt, focus, cam, daylight: sky.daylight, rain: w.rain, wind: w.wind, close });
       if (close && v.night.lampGlow > 0.02) spots.push(...v.night.lightSpots());
     }
     this.lights?.update(spots, focus.x, focus.z, lampLevel(sky.daylight), t);

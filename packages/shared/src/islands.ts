@@ -3,6 +3,8 @@
 // rules judge. Coordinates are world metres (X/Z), heights are relative to the sea surface (0): land is positive,
 // the seabed is negative.
 
+import { HUSHWATER_DOME, HUSHWATER_ID, hushwaterShape } from './hushwater.js';
+
 // ───────── Islands ─────────
 
 export interface IslandDef {
@@ -21,7 +23,7 @@ export interface IslandDef {
 
 export const ISLANDS: readonly IslandDef[] = [
   { id: 'saltborn_cay', name: 'Saltborn Cay', x: -360, z: -190, radius: 260, peak: 30, seed: 11, blurb: 'A crescent of white sand and scrub. The Saltborn forage here between voyages.' },
-  { id: 'sleepers_isle', name: 'Sleeper\'s Isle', x: -530, z: 510, radius: 230, peak: 26, seed: 23, blurb: 'Its shallows hide the graves of the earlier bearers. The water is unnaturally still.' },
+  { id: 'sleepers_isle', name: 'Sleeper\'s Isle', x: -530, z: 510, radius: 230, peak: 80, seed: 23, blurb: 'Its shallows hide the graves of the earlier bearers. The water is unnaturally still.' },
   { id: 'lone_palm', name: 'Lone Palm', x: 590, z: 400, radius: 180, peak: 22, seed: 37, blurb: 'A small island with one tall palm and a coral shelf teeming with fish.' },
   { id: 'rumour_rock', name: 'Rumour Rock', x: 100, z: 760, radius: 210, peak: 50, seed: 41, blurb: 'A steep rock the Gullet swears whispers. From its summit the key can be heard.' },
   { id: 'crescent_bay', name: 'Crescent Bay', x: 620, z: -260, radius: 240, peak: 24, seed: 59, blurb: 'A sheltered bay with a reef full of turtles and rays.' },
@@ -156,8 +158,11 @@ function groundNear(def: IslandDef, x: number, z: number): number {
   const r = islandRel(def, x, z);
   if (r < 1) {
     const dunes = 0.85 + 0.3 * noise2(x / 24, z / 24, def.seed + 7);
-    const base = def.peak * Math.pow(1 - r * r, 1.25) * dunes + (r < HILLS_FADE[1] ? landHills(def, x, z, r) : 0);
-    return r < LAND_DETAIL_FADE[1] ? base + landDetail(def, x, z, r) : base;
+    // Hushwater is a low plain with mountains standing on it (hushwater.ts), not one big dome.
+    const dome = def.id === HUSHWATER_ID ? HUSHWATER_DOME : def.peak;
+    const base = dome * Math.pow(1 - r * r, 1.25) * dunes + (r < HILLS_FADE[1] ? landHills(def, x, z, r) : 0);
+    const low = r < LAND_DETAIL_FADE[1] ? base + landDetail(def, x, z, r) : base;
+    return def.id === HUSHWATER_ID ? hushwaterShape(def, x, z, r, low) : low;
   }
   // Seabed: a shallow shelf (reef) near the shore that drops away into open water. The first SHORE.beachRamp
   // shorelines are a continuous beach slope from the waterline (0) down to the shelf, so there is no ledge at the

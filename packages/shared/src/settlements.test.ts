@@ -1,23 +1,32 @@
 import { describe, expect, it } from 'vitest';
-import { ISLANDS, groundY, islandLayout, landAt, pushOutOfStructures, settlementAt, villageOf, type Building } from './index.js';
+import { ISLANDS, groundY, hasVillage, islandLayout, landAt, pushOutOfStructures, settlementAt, villageOf, type Building } from './index.js';
 
 const SOLID = ['house', 'longhouse', 'tavern', 'storehouse', 'market_stall', 'watchtower', 'lighthouse', 'boat_shed', 'hut'];
 
 describe('island settlements', () => {
-  it('give every island a medium village, two or three hamlets and a forest', () => {
+  it('give Saltwick and Palmrest a medium village and the other islands only a landing', () => {
     for (const i of ISLANDS) {
       const l = islandLayout(i);
       const v = l.settlements[0];
-      expect(v.kind).toBe('village');
-      expect(v.buildings.length).toBeGreaterThanOrEqual(14);
-      expect(v.buildings.length).toBeLessThanOrEqual(30);
-      expect(v.villagers.length).toBeGreaterThanOrEqual(8);
-      expect(l.settlements.filter(s => s.kind === 'hamlet').length).toBeGreaterThanOrEqual(2);
-      for (const h of l.settlements.slice(1)) { expect(h.buildings.length).toBeGreaterThanOrEqual(4); expect(h.buildings.length).toBeLessThanOrEqual(9); }
-      expect(l.trees.length).toBeGreaterThan(i.radius * i.radius * 0.015);
-      expect(l.paths.length).toBeGreaterThanOrEqual(3);
-      const kinds = new Set(v.buildings.map(b => b.kind));
-      for (const k of ['well', 'tavern', 'longhouse', 'house', 'market_stall', 'storehouse', 'watchtower', 'dock', 'boat_shed', 'lighthouse']) expect(kinds.has(k as Building['kind'])).toBe(true);
+      expect(l.trees.length).toBeGreaterThan(i.radius * i.radius * 0.007);
+      expect(l.paths.length).toBeGreaterThanOrEqual(2);
+      if (hasVillage(i.id)) {
+        expect(v.kind).toBe('village');
+        expect(v.buildings.length).toBeGreaterThanOrEqual(14);
+        expect(v.buildings.length).toBeLessThanOrEqual(30);
+        expect(v.villagers.length).toBeGreaterThanOrEqual(8);
+        expect(l.settlements.filter(s => s.kind === 'hamlet').length).toBeGreaterThanOrEqual(2);
+        for (const h of l.settlements.slice(1)) { expect(h.buildings.length).toBeGreaterThanOrEqual(4); expect(h.buildings.length).toBeLessThanOrEqual(9); }
+        const kinds = new Set(v.buildings.map(b => b.kind));
+        for (const k of ['well', 'tavern', 'longhouse', 'house', 'market_stall', 'storehouse', 'watchtower', 'dock', 'boat_shed', 'lighthouse']) expect(kinds.has(k as Building['kind'])).toBe(true);
+      } else {
+        // A landing: the pier, a merchant's shed and a castaway's fire. No houses, no hamlets, no palisade.
+        expect(v.kind, i.id).toBe('landing');
+        expect(l.settlements, i.id).toHaveLength(1);
+        expect(v.buildings.map(b => b.kind).sort(), i.id).toEqual(['campfire', 'dock', 'storehouse']);
+        expect(v.villagers.map(x => x.role), i.id).toEqual(['merchant']);
+        expect(v.fence, i.id).toBeUndefined();
+      }
     }
   });
   it('are deterministic and have unique names and ids', () => {

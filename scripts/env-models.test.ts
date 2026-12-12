@@ -143,9 +143,10 @@ describe('tree models', () => {
     const m = await get();
     for (const q of Q) {
       const f = buildForest(def, q, undefined, m);
-      const plan = forestPlan(def, q);
+      const all = forestPlan(def, q);
+      const plan = all.filter(t => !t.dead);   // dead trees (Whisper Steps) are drawn by haunted-view.ts
       expect(f.usesModels).toBe(true);
-      expect(f.instances).toBe(plan.length);
+      expect(f.instances).toBe(all.length);
       const im: THREE.InstancedMesh[] = [];   // the trees sit under the forest's near / far groups
       f.group.traverse(c => { if (c instanceof THREE.InstancedMesh) im.push(c); });
       expect(im.reduce((a, x) => a + x.count, 0)).toBe(plan.length * 2);    // a trunk and a leaf mesh per tree
@@ -265,7 +266,7 @@ describe('building models', () => {
       const proc = buildIslandBuildings(def, q);
       const mod = buildIslandBuildings(def, q, m);
       expect(proc.modelled).toBe(0);
-      expect(mod.modelled).toBe(mod.buildings);
+      expect(mod.modelled).toBe(def.id === 'rumour_rock' ? 0 : mod.buildings);   // Whisper Steps' landing is always the ruined code-built one
       expect(mod.buildings).toBe(proc.buildings);
       expect(mod.fires).toEqual(proc.fires);
       expect(mod.smokes).toEqual(proc.smokes);

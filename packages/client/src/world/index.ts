@@ -21,6 +21,7 @@ import { Underwater } from './underwater';
 import { AnimalLayer } from './animals';
 import { CaveLayer } from './caves';
 import { QuestPropsLayer } from './quest-props';
+import { CastawayLayer } from './castaway-props';
 import { GearPropsLayer } from './gear-props';
 import { getQuestWorld } from './quest-world';
 import { currentSky } from './islandlife';
@@ -89,6 +90,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   // Island animals (shared fauna.ts positions, animated here).
   const animals = new AnimalLayer(scene);
   const gearProps = new GearPropsLayer(scene, getQuestWorld); // storm wall + rock barrier for the voyage-loop gear (gear-props.ts)
+  const castaways = new CastawayLayer(scene);                   // the stranded soul by the fire on each island without a village (castaway-props.ts)
   const questProps = new QuestPropsLayer(scene, getQuestWorld); // Saltborn NPC figures, wreck, containers, repaired stage (quest-props.ts)
   // Day/night cycle, weather fronts, rain/lightning, clouds, gulls, distant islands (world/atmosphere.ts).
   const atmosphere = createAtmosphere(scene, renderer, store);
@@ -420,6 +422,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
       });
     }
     questProps.update(dt, t, rig.focus, quality.quality);
+    castaways.update(dt, t, rig.focus, quality.quality);
     gearProps.update(dt, rig.focus, quality.quality);
     combat.update(dt, t, width, height);
     fish.update(t, rig.focus, store.harbors, store.mode === 'sea' ? store.snapshot : null, id => entities.shipPose(id));

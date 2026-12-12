@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { ISLANDS, groundY, islandLayout, villageOf, type Building, type BuildingKind } from '@ahoy/shared';
+import { ISLANDS, groundY, hasVillage, islandLayout, villageOf, type Building, type BuildingKind } from '@ahoy/shared';
 import {
   DETAIL, VILLAGER_CAP, VillagerCrowd, buildBuilding, buildIslandBuildings, buildPaths, buildSettlementView, currentDaylight, floorY,
   footprintCorners, glowTexture, newBuildOut, padDepth, villagerPose,
@@ -87,11 +87,11 @@ describe('island buildings', () => {
     expect(res[0].triangles).toBeLessThanOrEqual(res[1].triangles);
     expect(res[1].triangles).toBeLessThanOrEqual(res[2].triangles);
     expect(res[2].triangles).toBeLessThan(90_000);
-    expect(res[0].triangles).toBeGreaterThan(1500);
+    expect(res[0].triangles).toBeGreaterThan(hasVillage(def.id) ? 1500 : 150);   // a landing is a pier, a shed and a fire
     for (const r of res) {
       const pos = r.solid.getAttribute('position');
       for (let i = 0; i < pos.count; i += 13) { expect(Number.isFinite(pos.getX(i) + pos.getY(i) + pos.getZ(i))).toBe(true); expect(Math.hypot(pos.getX(i), pos.getZ(i))).toBeLessThan(def.radius * 1.5); }
-      expect(r.beacons).toHaveLength(1);
+      expect(r.beacons).toHaveLength(hasVillage(def.id) ? 1 : 0);   // the lighthouse is the village's
       const fires = islandLayout(def).settlements.flatMap(s => s.buildings).filter(b => b.kind === 'campfire').length;
       expect(r.fires).toHaveLength(fires);
     }

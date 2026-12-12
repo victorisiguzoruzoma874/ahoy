@@ -182,7 +182,8 @@ function configureLeaves(fm: ForestMaterials, useModels: boolean, real: boolean)
 
 /** Build the forest of one island (island-local coordinates: the caller positions the group at the island centre). */
 export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniforms, models: TreeModels | null | undefined = treeModelsNow()): ForestView {
-  const trees = forestPlan(def, quality);
+  const planned = forestPlan(def, quality);
+  const trees = planned.filter(t => !t.dead);   // dead trees (Whisper Steps) are drawn by world/haunted-view.ts
   const counts = countByKind(trees);
   const group = new THREE.Group();
   group.name = `forest:${def.id}`;
@@ -224,7 +225,7 @@ export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniform
   }
 
   return {
-    group, counts, instances: trees.length, materials: mats,
+    group, counts: countByKind(planned), instances: planned.length, materials: mats,
     get usesModels() { return usesModels; },
     get triangles() { return (distant.visible ? farSet?.triangles : current?.triangles) ?? 0; },
     setFar(v: boolean) { if (v === far) return; far = v; apply(); },

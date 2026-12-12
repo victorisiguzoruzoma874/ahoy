@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ANIMALS, ANIMAL_IDS, ISLANDS, animalAt, animalMood, animalsNear, atmosphereAt, clockLabel, groundY, islandHomes, islandRoutines, islandWeather,
-  landAt, marketRates, mooringWeatherBlock, pushOutOfStructures, villageMood, villageOf, composeAtmosphere, severityOf, type AtmosphereState,
+  hasVillage, landAt, marketRates, mooringWeatherBlock, pushOutOfStructures, villageMood, villageOf, composeAtmosphere, severityOf, type AtmosphereState,
 } from './index.js';
 
 const MS = 1_800_000_000_000;
@@ -121,8 +121,8 @@ describe('everyone lives a life', () => {
   const hour = (h: number): AtmosphereState => sky(h / 24, 'clear');
   const people = (i: (typeof ISLANDS)[number]) => islandRoutines(i, hour(12));
 
-  it('has a good crowd on every island, each with a home on dry land', () => {
-    for (const i of ISLANDS) {
+  it('has a good crowd on every village island, each with a home on dry land', () => {
+    for (const i of ISLANDS.filter(i => hasVillage(i.id))) {
       const all = people(i);
       expect(all.length, i.id).toBeGreaterThanOrEqual(24);
       for (const { villager: v, settlement } of all) {
@@ -134,7 +134,7 @@ describe('everyone lives a life', () => {
     }
   });
   it('wakes the village gradually, sleeps it gradually, and sleeps behind the home door', () => {
-    for (const i of ISLANDS) {
+    for (const i of ISLANDS.filter(i => hasVillage(i.id))) {
       const out = (h: number) => islandRoutines(i, hour(h)).filter(r => r.routine.present).length;
       expect(out(3)).toBeLessThan(out(9) * 0.4);
       expect(out(5.5)).toBeLessThanOrEqual(out(6.5)); expect(out(6.5)).toBeLessThan(out(9));

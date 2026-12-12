@@ -58,7 +58,7 @@ describe('fishing spots', () => {
   it('has unique ids, sits on dry ground and covers several islands', () => {
     const spots = fishingSpots();
     expect(new Set(spots.map(s => s.id)).size).toBe(spots.length);
-    expect(new Set(spots.map(s => s.islandId)).size).toBeGreaterThanOrEqual(ISLANDS.length - 1);
+    expect(new Set(spots.map(s => s.islandId)).size).toBeGreaterThanOrEqual(2);   // the village islands (the other islands keep only a landing)
     for (const s of spots) expect(groundY(s.x, s.z), s.id).toBeGreaterThan(0.2);
     expect(spotById(spots[0]!.id)).toBe(spots[0]);
     expect(spotById('nope')).toBeUndefined();

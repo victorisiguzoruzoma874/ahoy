@@ -91,7 +91,7 @@ describe('shipwright quest', () => {
 describe('tavern rest points and the Wright\'s post', () => {
   it('every tavern door is dry, unique and found by id', () => {
     const pts = restPoints();
-    expect(pts.length).toBeGreaterThanOrEqual(4);
+    expect(pts.length).toBeGreaterThanOrEqual(2);   // only the two villages have a tavern
     expect(new Set(pts.map(p => p.id)).size).toBe(pts.length);
     for (const p of pts) { expect(groundY(p.x, p.z), p.id).toBeGreaterThan(0.3); expect(restPointById(p.id)).toBe(p); }
     expect(restPointById('nope')).toBeUndefined();

@@ -5,9 +5,9 @@ import { saltbornInteractables } from './npcs.js';
 import { VOYAGE } from './config.js';
 
 describe('bind points', () => {
-  it('there is one per island with a village lighthouse, unique ids, on dry ground', () => {
+  it('there is one per village island (Saltwick, Palmrest) with a lighthouse, unique ids, on dry ground', () => {
     const pts = bindPoints();
-    expect(pts.length).toBeGreaterThanOrEqual(4);
+    expect(pts.map(p => p.islandId).sort()).toEqual(['lone_palm', 'saltborn_cay']);
     expect(new Set(pts.map(p => p.id)).size).toBe(pts.length);
     expect(new Set(pts.map(p => p.islandId)).size).toBe(pts.length);
     for (const p of pts) {

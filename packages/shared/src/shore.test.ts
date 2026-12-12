@@ -17,6 +17,8 @@ describe('shoreline model', () => {
     for (const i of ISLANDS) for (let k = 0; k < 24; k++) {
       let prev: number | null = null;
       for (const p of ray(i, (k / 24) * Math.PI * 2)) {
+        // Hushwater's mountains rise inland (their rock faces are steep on purpose); the shore itself is checked like every other.
+        if (i.id === 'sleepers_isle' && islandRel(i, p.x, p.z) < 0.97) { prev = null; continue; }
         const g = groundY(p.x, p.z);
         if (prev !== null) expect(Math.abs(g - prev), `${i.id} angle#${k} d=${p.d}`).toBeLessThan(0.45);
         prev = g;

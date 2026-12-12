@@ -26,10 +26,13 @@ describe('forest meshes', () => {
       expect(f.counts).toEqual(countByKind(plan));
       const meshes = f.group.getObjectByName('forest:near')!.children.filter((c): c is THREE.InstancedMesh => c instanceof THREE.InstancedMesh);
       // Two meshes (trunk + crown) per tree kind, one for bushes.
-      const kinds = Object.values(f.counts).filter(n => n > 0).length;
-      expect(meshes.length).toBe(kinds * 2 - (f.counts.bush > 0 ? 1 : 0));
+      // (dead trees are counted but drawn by haunted-view.ts, not here)
+      const drawn = countByKind(plan.filter(t => !t.dead));
+      const nDrawn = plan.filter(t => !t.dead).length;
+      const kinds = Object.values(drawn).filter(n => n > 0).length;
+      expect(meshes.length).toBe(kinds * 2 - (drawn.bush > 0 ? 1 : 0));
       const crowns = meshes.reduce((a, m) => a + m.count, 0);
-      expect(crowns).toBe(plan.length * 2 - f.counts.bush);
+      expect(crowns).toBe(nDrawn * 2 - drawn.bush);
       const m4 = new THREE.Matrix4(), p = new THREE.Vector3();
       for (const im of meshes) for (let i = 0; i < im.count; i += 7) {
         im.getMatrixAt(i, m4); p.setFromMatrixPosition(m4);
