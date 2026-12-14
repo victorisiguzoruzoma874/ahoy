@@ -53,8 +53,14 @@ export class SwimmerFigure {
   /** Height above the root of the label anchor. */
   labelY = CHARACTER_HEIGHT + 0.55;
 
-  constructor(faction: FactionId, readonly look: number, readonly quality: Quality) {
-    this.char = createCrewCharacter({ look, role: 'crew', owner: faction, quality });
+  /**
+   * `ownModel`: the local player's own on-foot figure wears the 'player-captain' model (the weathered sea captain, the same
+   * one he has at the helm); remote players are drawn from their faction's crew world model.
+   */
+  constructor(faction: FactionId, readonly look: number, readonly quality: Quality, readonly ownModel = false) {
+    this.char = ownModel
+      ? createCharacter({ look, role: 'crew', owner: faction, quality, unarmedIdle: true, mocap: true, referenceId: 'player-captain', own: true })
+      : createCrewCharacter({ look, role: 'crew', owner: faction, quality, unarmedIdle: true, mocap: true });
     this.root.add(this.char.root);
   }
 

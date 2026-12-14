@@ -217,7 +217,12 @@ export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniform
     const useModels = !!m && (Object.keys(counts) as TreeKind[]).every(k => counts[k] === 0 || m[tier][k].length > 0);
     // Model leaves carry shading in their vertex colours; the code-built shapes have no colour attribute.
     configureLeaves(fm, useModels, useModels && isRealistic(m), useModels ? packKinds(m) : undefined);
-    current = useModels ? (isRealistic(m) ? populateLod(near, def, trees, fm, m, quality) : populateModels(near, def, trees, tier, fm, m!)) : populateShapes(near, def, trees, quality, fm);
+    const own = flora && palette ? trees.filter(t => !isFloraKind(t.kind)) : trees;
+    const base: TreeSet = useModels ? (isRealistic(m) ? populateLod(near, def, own, fm, m, quality) : populateModels(near, def, own, tier, fm, m!)) : populateShapes(near, def, own, quality, fm);
+    if (flora && palette) {
+      const fs = populateFlora(near, def, trees, flora, palette, LOD_RADII[quality], wind, onMaterial);
+      current = { get triangles() { return base.triangles + fs.triangles; }, update(x, z) { base.update?.(x, z); fs.update(x, z); }, dispose() { base.dispose(); fs.dispose(); } };
+    } else current = base;
     usesModels = useModels; loaded = useModels ? m : null;
     if (viewer && current.update) { current.update(viewer.x, viewer.z); viewerAt = { ...viewer }; }
     apply();
