@@ -11,8 +11,11 @@ import * as THREE from 'three';
 import { publishSolid, removeSolid, sidestep } from './animal-solids';
 import { ANIMALS, animalsNear, groundY, type Animal, type AnimalId, type AtmosphereState } from '@ahoy/shared';
 import type { Quality } from '../state/store';
-import { Mesher, hashStr } from './mesher';
-import { loadAnimalModels } from './env-models';
+import { hashStr } from './mesher';
+import { speciesSpec, SPECIES_IDS, type PartSpec, type Spec } from './animal-species';
+import { DUTY, advanceStride, alertness, easeTo, groundTilt, headBob, idleBehaviour, legCycle, strideLength, wingPose, type WingKind } from './animal-motion';
+import { SKIN_LOOK, applyWetness, createSkinMaterial, disposeSkinTextures, tintFor, type SkinKind } from './animal-skins';
+import { GroundFx, contactStrength, footSurface } from './ground-fx';
 import { createFolk, type FolkFigure } from './folk';
 import { canLoadWorldModels, loadWorldModels, type WorldModelId } from './model-library';
 
@@ -47,60 +50,13 @@ export function selectVisible(animals: readonly Animal[], fx: number, fz: number
 
 // ───────── Models ─────────
 
-type Anim = 'none' | 'leg' | 'head' | 'tail' | 'wing' | 'claw' | 'body';
-interface PartSpec {
-  anim: Anim;
-  /** Mesh position (the joint) in body space. */
-  pos: [number, number, number];
-  build: (m: Mesher) => void;
-  /** Gait phase offset (legs) / flap phase. */
-  phase?: number;
-  /** -1 left, +1 right (wings, claws). */
-  side?: number;
-}
-interface Spec {
-  parts: PartSpec[];
-  /** Body scale (1 = the sizes below, in metres). */
-  scale: number;
-  /** Extra yaw so the model travels the way the heading says (crabs go sideways). */
-  yawOffset: number;
-  /** Walk swing amplitude (rad). */
-  amp: number;
-}
+/** Every species has a model. */
+export const MODEL_SPECIES = SPECIES_IDS;
 
-function shade(hex: string, f: number): string { const c = new THREE.Color(hex); c.multiplyScalar(f); return `#${c.getHexString()}`; }
-const lighten = (hex: string, t: number): string => `#${new THREE.Color(hex).lerp(new THREE.Color('#ffffff'), t).getHexString()}`;
+/** How many parts each species has. */
+export const PART_COUNTS: Record<string, number> = Object.fromEntries(MODEL_SPECIES.map(sp => [sp, speciesSpec(sp).parts.length]));
 
-/** A leg hanging from the hip: top at the joint (y 0), foot at y = -len. */
-const leg = (x: number, y: number, z: number, len: number, w: number, color: string, phase: number, foot = '#2a2420'): PartSpec => ({
-  anim: 'leg', pos: [x, y, z], phase, build: m => { m.box(0, -len * 0.82, 0, w, len * 0.82, w, color); m.box(0, -len, 0.01, w * 1.15, len * 0.18, w * 1.3, foot); },
-});
-const SK = (id: AnimalId) => ANIMALS[id].color;
-
-/**
- * A plain four-legged stand-in (body, head, tail, four legs) for the big game. These species are drawn from their
- * sculpted models (WORLD_ANIMALS below) in the browser; this is what tests, the server-side tools and a failed download see.
- */
-function quad(id: AnimalId, o: { h: number; len: number; wid: number; neck: number; head: number; horn?: string; trunk?: boolean }): Spec {
-  const c = SK(id), belly = o.h * 0.55, bh = o.h - belly, lw = o.wid * 0.24;
-  const parts: PartSpec[] = [
-    { anim: 'body', pos: [0, belly + bh / 2, 0], build: m => { m.box(0, -bh / 2, 0, o.wid, bh, o.len, c, lighten(c, 0.1)); } },
-    { anim: 'head', pos: [0, o.h + o.neck, o.len / 2], build: m => {
-      m.box(0, -o.neck - bh * 0.3, -o.head * 0.3, o.wid * 0.5, o.neck + bh * 0.4, o.head * 0.6, c);
-      m.box(0, -o.head * 0.3, o.head * 0.35, o.wid * 0.55, o.head * 0.6, o.head, shade(c, 0.92));
-      m.pyramid(-o.wid * 0.3, o.head * 0.3, 0, o.head * 0.25, o.head * 0.35, o.head * 0.2, shade(c, 0.8));
-      m.pyramid(o.wid * 0.3, o.head * 0.3, 0, o.head * 0.25, o.head * 0.35, o.head * 0.2, shade(c, 0.8));
-      if (o.horn) { m.cone(-o.wid * 0.22, o.head * 0.3, 0.02, o.head * 0.07, o.head * 1.1, 5, o.horn); m.cone(o.wid * 0.22, o.head * 0.3, 0.02, o.head * 0.07, o.head * 1.1, 5, o.horn); }
-      if (o.trunk) m.box(0, -o.head * 1.5, o.head * 0.8, o.head * 0.28, o.head * 1.3, o.head * 0.28, shade(c, 0.85));
-    } },
-    { anim: 'tail', pos: [0, o.h - bh * 0.15, -o.len / 2], build: m => { m.box(0, -bh * 0.5, -lw * 0.4, lw * 0.5, bh * 0.6, lw * 0.5, shade(c, 0.8)); } },
-    leg(-o.wid * 0.32, belly, o.len * 0.36, belly, lw, shade(c, 0.9), 0), leg(o.wid * 0.32, belly, o.len * 0.36, belly, lw, shade(c, 0.9), Math.PI),
-    leg(-o.wid * 0.32, belly, -o.len * 0.36, belly, lw, shade(c, 0.9), Math.PI), leg(o.wid * 0.32, belly, -o.len * 0.36, belly, lw, shade(c, 0.9), 0),
-  ];
-  return { scale: 1, yawOffset: 0, amp: 0.55, parts };
-}
-
-/** Species drawn from a world model (world/model-library.ts) once it has loaded. */
+/** Species drawn from a world model (world/model-library.ts) once it has loaded; until then (and in tests) their plain stand-in is drawn. */
 export const WORLD_ANIMALS: Partial<Record<AnimalId, WorldModelId>> = {
   deer: 'deer', chital: 'chital', wolf: 'wolf', donkey: 'donkey', highland_cattle: 'highland_cattle', elephant: 'elephant',
   goblin: 'goblin_scavenger', orc_brute: 'orc_brute', orc_warchief: 'orc_warchief', minotaur: 'minotaur', houndfolk: 'dog_warrior',
@@ -108,134 +64,6 @@ export const WORLD_ANIMALS: Partial<Record<AnimalId, WorldModelId>> = {
 };
 /** Creatures that square up to you when you walk in close (the others just watch). */
 const HOSTILE: ReadonlySet<AnimalId> = new Set(['orc_brute', 'orc_warchief', 'minotaur', 'oathbreaker']);
-
-/** A plain upright stand-in (legs, body, arms, head) for the folk that are not human, as tall as `h`. See quad(). */
-function biped(id: AnimalId, h: number, wide = 0.26): Spec {
-  const c = SK(id), w = h * wide, legH = h * 0.45, bodyH = h * 0.36, head = h * 0.19;
-  const parts: PartSpec[] = [
-    { anim: 'body', pos: [0, legH + bodyH / 2, 0], build: m => { m.box(0, -bodyH / 2, 0, w, bodyH, w * 0.55, c, lighten(c, 0.1)); m.box(-w * 0.62, -bodyH * 0.45, 0, w * 0.2, bodyH * 0.9, w * 0.22, shade(c, 0.85)); m.box(w * 0.62, -bodyH * 0.45, 0, w * 0.2, bodyH * 0.9, w * 0.22, shade(c, 0.85)); } },
-    { anim: 'head', pos: [0, legH + bodyH, 0], build: m => { m.box(0, 0, 0, head * 0.85, head, head * 0.85, shade(c, 1.1)); } },
-    leg(-w * 0.25, legH, 0, legH, w * 0.3, shade(c, 0.75), 0), leg(w * 0.25, legH, 0, legH, w * 0.3, shade(c, 0.75), Math.PI),
-  ];
-  return { scale: 1, yawOffset: 0, amp: 0.5, parts };
-}
-
-const SPECS: Record<AnimalId, Spec> = {
-  goblin: biped('goblin', 1.4, 0.4), orc_brute: biped('orc_brute', 2.7, 0.36), orc_warchief: biped('orc_warchief', 2.8, 0.36), minotaur: biped('minotaur', 2.9, 0.4),
-  houndfolk: biped('houndfolk', 2.2), huntress: biped('huntress', 2.4), oathbreaker: biped('oathbreaker', 3.0, 0.32), guardian: biped('guardian', 3.6, 0.3),
-  deer: quad('deer', { h: 1.15, len: 1.3, wid: 0.36, neck: 0.4, head: 0.3, horn: '#d8c9a8' }),
-  chital: quad('chital', { h: 0.85, len: 1.05, wid: 0.3, neck: 0.3, head: 0.24 }),
-  wolf: quad('wolf', { h: 0.75, len: 1.15, wid: 0.32, neck: 0.1, head: 0.3 }),
-  donkey: quad('donkey', { h: 1.0, len: 1.2, wid: 0.36, neck: 0.25, head: 0.34 }),
-  highland_cattle: quad('highland_cattle', { h: 1.15, len: 1.7, wid: 0.62, neck: 0.05, head: 0.42, horn: '#e6dcc4' }),
-  elephant: quad('elephant', { h: 2.5, len: 3.2, wid: 1.4, neck: 0.1, head: 0.95, horn: '#efe6d2', trunk: true }),
-  chicken: { scale: 1, yawOffset: 0, amp: 0.8, parts: [
-    { anim: 'body', pos: [0, 0.24, 0], build: m => { m.box(0, -0.1, 0, 0.2, 0.2, 0.32, SK('chicken'), lighten(SK('chicken'), 0.15)); m.box(0, -0.02, -0.19, 0.08, 0.14, 0.1, shade(SK('chicken'), 0.55)); m.box(0, -0.04, -0.23, 0.04, 0.18, 0.06, '#2f6aa8'); } },
-    { anim: 'head', pos: [0, 0.34, 0.14], build: m => { m.box(0, 0, 0.02, 0.1, 0.13, 0.1, lighten(SK('chicken'), 0.2)); m.box(0, 0.04, 0.09, 0.03, 0.03, 0.06, '#e8b12e'); m.box(0, 0.12, 0.01, 0.025, 0.05, 0.07, '#d32f2f'); m.box(0, -0.02, 0.07, 0.02, 0.04, 0.02, '#d32f2f'); } },
-    { anim: 'wing', pos: [-0.11, 0.26, 0], side: -1, build: m => m.box(-0.015, -0.1, 0, 0.03, 0.16, 0.22, shade(SK('chicken'), 0.8)) },
-    { anim: 'wing', pos: [0.11, 0.26, 0], side: 1, build: m => m.box(0.015, -0.1, 0, 0.03, 0.16, 0.22, shade(SK('chicken'), 0.8)) },
-    leg(-0.045, 0.16, 0, 0.16, 0.03, '#d9a233', 0), leg(0.045, 0.16, 0, 0.16, 0.03, '#d9a233', Math.PI),
-  ] },
-  pig: { scale: 1, yawOffset: 0, amp: 0.6, parts: [
-    { anim: 'body', pos: [0, 0.34, 0], build: m => { m.box(0, -0.2, 0, 0.5, 0.42, 0.86, SK('pig'), lighten(SK('pig'), 0.1)); m.box(0, 0.05, -0.1, 0.4, 0.06, 0.4, shade(SK('pig'), 0.9)); } },
-    { anim: 'head', pos: [0, 0.4, 0.46], build: m => { m.box(0, -0.1, 0.1, 0.32, 0.32, 0.3, lighten(SK('pig'), 0.05)); m.box(0, -0.12, 0.28, 0.17, 0.14, 0.08, shade(SK('pig'), 0.78)); m.pyramid(-0.12, 0.06, 0.04, 0.09, 0.07, 0.1, shade(SK('pig'), 0.85)); m.pyramid(0.12, 0.06, 0.04, 0.09, 0.07, 0.1, shade(SK('pig'), 0.85)); } },
-    { anim: 'tail', pos: [0, 0.4, -0.44], build: m => { m.box(0, -0.02, -0.03, 0.03, 0.06, 0.06, shade(SK('pig'), 0.8)); } },
-    leg(-0.17, 0.2, 0.3, 0.2, 0.1, shade(SK('pig'), 0.9), 0, '#6b5648'), leg(0.17, 0.2, 0.3, 0.2, 0.1, shade(SK('pig'), 0.9), Math.PI, '#6b5648'),
-    leg(-0.17, 0.2, -0.3, 0.2, 0.1, shade(SK('pig'), 0.9), Math.PI, '#6b5648'), leg(0.17, 0.2, -0.3, 0.2, 0.1, shade(SK('pig'), 0.9), 0, '#6b5648'),
-  ] },
-  dog: { scale: 1, yawOffset: 0, amp: 0.9, parts: [
-    { anim: 'body', pos: [0, 0.42, 0], build: m => { m.box(0, -0.14, 0, 0.24, 0.28, 0.66, SK('dog'), lighten(SK('dog'), 0.08)); m.box(0, -0.12, 0.2, 0.26, 0.2, 0.2, '#f1e6d4'); } },
-    { anim: 'head', pos: [0, 0.6, 0.38], build: m => { m.box(0, 0, 0.04, 0.2, 0.2, 0.22, SK('dog')); m.box(0, -0.04, 0.2, 0.11, 0.1, 0.12, lighten(SK('dog'), 0.2)); m.box(0, -0.02, 0.26, 0.05, 0.04, 0.03, '#1b1512'); m.pyramid(-0.1, 0.08, 0.0, 0.07, 0.07, 0.12, shade(SK('dog'), 0.7)); m.pyramid(0.1, 0.08, 0.0, 0.07, 0.07, 0.12, shade(SK('dog'), 0.7)); } },
-    { anim: 'tail', pos: [0, 0.5, -0.34], build: m => { m.box(0, 0.0, -0.1, 0.05, 0.05, 0.22, lighten(SK('dog'), 0.1)); } },
-    leg(-0.09, 0.3, 0.24, 0.3, 0.07, SK('dog'), 0, '#e9dcc4'), leg(0.09, 0.3, 0.24, 0.3, 0.07, SK('dog'), Math.PI, '#e9dcc4'),
-    leg(-0.09, 0.3, -0.24, 0.3, 0.07, SK('dog'), Math.PI, '#e9dcc4'), leg(0.09, 0.3, -0.24, 0.3, 0.07, SK('dog'), 0, '#e9dcc4'),
-  ] },
-  goat: { scale: 1, yawOffset: 0, amp: 0.7, parts: [
-    { anim: 'body', pos: [0, 0.68, 0], build: m => { m.box(0, -0.2, 0, 0.34, 0.4, 0.78, SK('goat'), lighten(SK('goat'), 0.1)); } },
-    { anim: 'head', pos: [0, 0.92, 0.46], build: m => { m.box(0, 0, 0.05, 0.17, 0.2, 0.26, SK('goat')); m.box(0, -0.12, 0.1, 0.04, 0.1, 0.04, '#cfc3ae'); m.cone(-0.05, 0.1, -0.01, 0.025, 0.2, 5, '#4a3f35'); m.cone(0.05, 0.1, -0.01, 0.025, 0.2, 5, '#4a3f35'); m.pyramid(-0.12, 0.05, 0.0, 0.1, 0.05, 0.05, shade(SK('goat'), 0.85)); m.pyramid(0.12, 0.05, 0.0, 0.1, 0.05, 0.05, shade(SK('goat'), 0.85)); } },
-    { anim: 'tail', pos: [0, 0.74, -0.4], build: m => { m.box(0, 0.02, -0.03, 0.04, 0.1, 0.05, SK('goat')); } },
-    leg(-0.12, 0.5, 0.28, 0.5, 0.06, SK('goat'), 0, '#3a322b'), leg(0.12, 0.5, 0.28, 0.5, 0.06, SK('goat'), Math.PI, '#3a322b'),
-    leg(-0.12, 0.5, -0.28, 0.5, 0.06, SK('goat'), Math.PI, '#3a322b'), leg(0.12, 0.5, -0.28, 0.5, 0.06, SK('goat'), 0, '#3a322b'),
-  ] },
-  boar: { scale: 1, yawOffset: 0, amp: 0.7, parts: [
-    { anim: 'body', pos: [0, 0.52, 0], build: m => { m.box(0, -0.26, 0, 0.5, 0.52, 0.96, SK('boar'), shade(SK('boar'), 1.2)); for (let i = 0; i < 5; i++) m.pyramid(0, 0.26, 0.34 - i * 0.18, 0.06, 0.14, 0.14, '#2a211b'); } },
-    { anim: 'head', pos: [0, 0.56, 0.52], build: m => { m.box(0, -0.1, 0.12, 0.3, 0.3, 0.38, shade(SK('boar'), 1.1)); m.box(0, -0.14, 0.34, 0.14, 0.12, 0.1, '#2a211b'); m.pyramid(-0.1, -0.06, 0.34, 0.03, 0.03, 0.12, '#efe6d2'); m.pyramid(0.1, -0.06, 0.34, 0.03, 0.03, 0.12, '#efe6d2'); m.pyramid(-0.1, 0.05, 0.0, 0.08, 0.05, 0.08, '#2a211b'); m.pyramid(0.1, 0.05, 0.0, 0.08, 0.05, 0.08, '#2a211b'); } },
-    leg(-0.17, 0.28, 0.3, 0.28, 0.1, shade(SK('boar'), 0.9), 0, '#1d1612'), leg(0.17, 0.28, 0.3, 0.28, 0.1, shade(SK('boar'), 0.9), Math.PI, '#1d1612'),
-    leg(-0.17, 0.28, -0.3, 0.28, 0.1, shade(SK('boar'), 0.9), Math.PI, '#1d1612'), leg(0.17, 0.28, -0.3, 0.28, 0.1, shade(SK('boar'), 0.9), 0, '#1d1612'),
-  ] },
-  monkey: { scale: 1, yawOffset: 0, amp: 0.8, parts: [
-    { anim: 'body', pos: [0, 0.34, 0], build: m => { m.box(0, -0.16, 0, 0.22, 0.34, 0.2, SK('monkey'), lighten(SK('monkey'), 0.1)); m.box(0, -0.12, 0.1, 0.16, 0.24, 0.03, '#d8b98f'); } },
-    { anim: 'head', pos: [0, 0.54, 0.02], build: m => { m.box(0, 0, 0, 0.19, 0.19, 0.18, SK('monkey')); m.box(0, -0.03, 0.09, 0.12, 0.1, 0.04, '#d8b98f'); m.box(-0.11, 0, 0, 0.04, 0.07, 0.05, '#d8b98f'); m.box(0.11, 0, 0, 0.04, 0.07, 0.05, '#d8b98f'); } },
-    { anim: 'tail', pos: [0, 0.22, -0.1], build: m => { m.box(0, 0, -0.12, 0.04, 0.04, 0.26, SK('monkey')); m.box(0, 0.12, -0.26, 0.04, 0.24, 0.04, SK('monkey')); } },
-    { anim: 'leg', pos: [-0.13, 0.44, 0.02], phase: 0, build: m => m.box(0, -0.3, 0, 0.06, 0.3, 0.06, SK('monkey')) },
-    { anim: 'leg', pos: [0.13, 0.44, 0.02], phase: Math.PI, build: m => m.box(0, -0.3, 0, 0.06, 0.3, 0.06, SK('monkey')) },
-    leg(-0.06, 0.18, 0, 0.18, 0.08, shade(SK('monkey'), 0.9), Math.PI, '#4a3a27'), leg(0.06, 0.18, 0, 0.18, 0.08, shade(SK('monkey'), 0.9), 0, '#4a3a27'),
-  ] },
-  parrot: { scale: 1.1, yawOffset: 0, amp: 0.5, parts: [
-    { anim: 'body', pos: [0, 0, 0], build: m => { m.box(0, -0.06, 0, 0.1, 0.12, 0.2, SK('parrot'), lighten(SK('parrot'), 0.1)); m.box(0, -0.05, -0.17, 0.05, 0.03, 0.18, '#2f6aa8'); m.box(0, -0.04, -0.2, 0.03, 0.02, 0.14, '#e9c53a'); } },
-    { anim: 'head', pos: [0, 0.07, 0.11], build: m => { m.box(0, 0, 0.02, 0.09, 0.09, 0.09, SK('parrot')); m.box(0, -0.01, 0.08, 0.03, 0.05, 0.05, '#f2e7cc'); m.box(0, -0.04, 0.07, 0.02, 0.03, 0.03, '#2a2420'); } },
-    { anim: 'wing', pos: [-0.05, 0.03, 0], side: -1, build: m => { m.box(-0.14, -0.01, 0, 0.28, 0.015, 0.14, '#2f6aa8'); m.box(-0.14, 0, 0.0, 0.16, 0.014, 0.06, '#e9c53a'); } },
-    { anim: 'wing', pos: [0.05, 0.03, 0], side: 1, build: m => { m.box(0.14, -0.01, 0, 0.28, 0.015, 0.14, '#2f6aa8'); m.box(0.14, 0, 0.0, 0.16, 0.014, 0.06, '#e9c53a'); } },
-  ] },
-  crab: { scale: 1, yawOffset: -Math.PI / 2, amp: 0.7, parts: [
-    { anim: 'body', pos: [0, 0.07, 0], build: m => { m.box(0, 0, 0, 0.3, 0.08, 0.22, SK('crab'), lighten(SK('crab'), 0.12)); m.box(-0.07, 0.08, 0.1, 0.02, 0.06, 0.02, '#1a1411'); m.box(0.07, 0.08, 0.1, 0.02, 0.06, 0.02, '#1a1411'); } },
-    { anim: 'claw', pos: [-0.17, 0.08, 0.12], side: -1, build: m => { m.box(-0.03, 0, 0.06, 0.1, 0.05, 0.12, shade(SK('crab'), 1.1)); m.box(-0.07, 0, 0.14, 0.04, 0.04, 0.06, shade(SK('crab'), 0.8)); } },
-    { anim: 'claw', pos: [0.17, 0.08, 0.12], side: 1, build: m => { m.box(0.03, 0, 0.06, 0.1, 0.05, 0.12, shade(SK('crab'), 1.1)); m.box(0.07, 0, 0.14, 0.04, 0.04, 0.06, shade(SK('crab'), 0.8)); } },
-    ...[-1, 1].flatMap(sd => [-0.07, 0, 0.07].map((z, i): PartSpec => ({ anim: 'leg', pos: [sd * 0.15, 0.08, z], phase: i * 2.1 + (sd > 0 ? Math.PI : 0), side: sd, build: m => m.box(sd * 0.07, -0.04, 0, 0.14, 0.014, 0.015, shade(SK('crab'), 0.85)) }))),
-  ] },
-  tortoise: { scale: 1, yawOffset: 0, amp: 0.35, parts: [
-    { anim: 'body', pos: [0, 0.16, 0], build: m => { m.cyl(0, -0.1, 0, 0.45, 0.38, 0.14, 8, shade(SK('tortoise'), 0.85)); m.cyl(0, 0.04, 0, 0.38, 0.2, 0.16, 8, SK('tortoise'), true); m.cyl(0, 0.18, 0, 0.2, 0.06, 0.04, 8, shade(SK('tortoise'), 1.25), true); for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; m.box(Math.cos(a) * 0.27, 0.12, Math.sin(a) * 0.27, 0.06, 0.03, 0.06, shade(SK('tortoise'), 0.65)); } } },
-    { anim: 'head', pos: [0, 0.14, 0.4], build: m => { m.box(0, 0, 0.06, 0.1, 0.09, 0.2, '#9db06a'); m.box(0, 0.0, 0.17, 0.08, 0.08, 0.06, '#aebb7a'); m.box(0, 0.02, 0.2, 0.09, 0.02, 0.02, '#1a1411'); } },
-    leg(-0.28, 0.1, 0.22, 0.1, 0.12, '#8fa35e', 0, '#6f7f48'), leg(0.28, 0.1, 0.22, 0.1, 0.12, '#8fa35e', Math.PI, '#6f7f48'),
-    leg(-0.28, 0.1, -0.22, 0.1, 0.12, '#8fa35e', Math.PI, '#6f7f48'), leg(0.28, 0.1, -0.22, 0.1, 0.12, '#8fa35e', 0, '#6f7f48'),
-  ] },
-  seagull: { scale: 1, yawOffset: 0, amp: 0.5, parts: [
-    { anim: 'body', pos: [0, 0, 0], build: m => { m.box(0, -0.06, 0, 0.14, 0.14, 0.4, '#f2f2ee', '#e3e6e8'); m.box(0, -0.04, -0.27, 0.09, 0.04, 0.16, '#f6f6f2'); } },
-    { anim: 'head', pos: [0, 0.05, 0.22], build: m => { m.box(0, 0, 0.02, 0.1, 0.1, 0.12, '#f6f6f2'); m.box(0, -0.01, 0.1, 0.03, 0.03, 0.09, '#f0b323'); m.box(0, -0.05, 0.12, 0.012, 0.02, 0.012, '#d23c2d'); } },
-    { anim: 'wing', pos: [-0.06, 0.02, 0.02], side: -1, build: m => { m.box(-0.28, 0, 0, 0.56, 0.02, 0.2, '#e8ebee'); m.box(-0.58, 0, -0.02, 0.1, 0.021, 0.16, '#2c3138'); } },
-    { anim: 'wing', pos: [0.06, 0.02, 0.02], side: 1, build: m => { m.box(0.28, 0, 0, 0.56, 0.02, 0.2, '#e8ebee'); m.box(0.58, 0, -0.02, 0.1, 0.021, 0.16, '#2c3138'); } },
-  ] },
-  // The later arrivals. Their part order and joints are mirrored in tools/blender/make_animals.py (JOINTS), which supplies
-  // the finer Blender shapes; the boxes below are what is drawn until that file has loaded, or if it is missing.
-  iguana: { scale: 1, yawOffset: 0, amp: 0.6, parts: [
-    { anim: 'body', pos: [0, 0.13, 0], build: m => { m.box(0, -0.06, 0, 0.16, 0.12, 0.5, SK('iguana'), shade(SK('iguana'), 0.8)); for (let i = 0; i < 5; i++) m.pyramid(0, 0.06, -0.18 + i * 0.09, 0.03, 0.05, 0.05, '#3f6a2a'); } },
-    { anim: 'head', pos: [0, 0.15, 0.27], build: m => { m.box(0, -0.04, 0.07, 0.1, 0.09, 0.16, SK('iguana')); m.box(0, -0.09, 0.03, 0.012, 0.06, 0.06, '#c9d48a'); } },
-    { anim: 'tail', pos: [0, 0.12, -0.25], build: m => { m.box(0, -0.03, -0.2, 0.07, 0.06, 0.4, SK('iguana')); m.box(0, -0.025, -0.5, 0.04, 0.035, 0.24, shade(SK('iguana'), 0.8)); } },
-    leg(-0.1, 0.09, 0.15, 0.09, 0.045, shade(SK('iguana'), 0.8), 0, '#4f7a2c'), leg(0.1, 0.09, 0.15, 0.09, 0.045, shade(SK('iguana'), 0.8), Math.PI, '#4f7a2c'),
-    leg(-0.1, 0.09, -0.15, 0.09, 0.045, shade(SK('iguana'), 0.8), Math.PI, '#4f7a2c'), leg(0.1, 0.09, -0.15, 0.09, 0.045, shade(SK('iguana'), 0.8), 0, '#4f7a2c'),
-  ] },
-  flamingo: { scale: 1, yawOffset: 0, amp: 0.45, parts: [
-    { anim: 'body', pos: [0, 0.72, 0], build: m => { m.box(0, -0.11, 0, 0.2, 0.22, 0.4, SK('flamingo'), lighten(SK('flamingo'), 0.15)); m.box(0, -0.02, -0.26, 0.08, 0.04, 0.14, '#e8708a'); } },
-    { anim: 'head', pos: [0, 0.8, 0.17], build: m => { m.box(0, 0, 0.03, 0.05, 0.4, 0.05, SK('flamingo')); m.box(0, 0.38, 0.07, 0.09, 0.09, 0.12, lighten(SK('flamingo'), 0.1)); m.box(0, 0.33, 0.16, 0.04, 0.07, 0.08, '#1f1a18'); } },
-    { anim: 'wing', pos: [-0.11, 0.76, 0], side: -1, build: m => m.box(-0.015, -0.12, -0.02, 0.03, 0.18, 0.34, '#e8708a') },
-    { anim: 'wing', pos: [0.11, 0.76, 0], side: 1, build: m => m.box(0.015, -0.12, -0.02, 0.03, 0.18, 0.34, '#e8708a') },
-    leg(-0.05, 0.62, 0, 0.62, 0.025, '#e07a8c', 0, '#e8708a'), leg(0.05, 0.62, 0, 0.62, 0.025, '#e07a8c', Math.PI, '#e8708a'),
-  ] },
-  hermit_crab: { scale: 1, yawOffset: 0, amp: 0.6, parts: [
-    { anim: 'body', pos: [0, 0.06, 0], build: m => { m.cyl(0, -0.02, -0.03, 0.09, 0.06, 0.1, 6, '#e8dcc0', true); m.cone(0, 0.08, -0.04, 0.06, 0.07, 6, '#b8703f'); m.box(0, -0.03, 0.07, 0.085, 0.045, 0.07, SK('hermit_crab')); } },
-    { anim: 'claw', pos: [-0.06, 0.05, 0.1], side: -1, build: m => m.box(-0.015, -0.03, 0.04, 0.06, 0.05, 0.09, shade(SK('hermit_crab'), 1.1)) },
-    { anim: 'claw', pos: [0.06, 0.05, 0.1], side: 1, build: m => m.box(0.01, -0.02, 0.035, 0.04, 0.035, 0.07, shade(SK('hermit_crab'), 1.1)) },
-    ...[0.06, 0].flatMap((z, i) => [-1, 1].map((sd): PartSpec => ({ anim: 'leg', pos: [sd * 0.07, 0.05, z], phase: i * 2.1 + (sd > 0 ? Math.PI : 0), side: sd, build: m => m.box(sd * 0.04, -0.046, 0.02, 0.08, 0.014, 0.014, shade(SK('hermit_crab'), 0.8)) }))),
-  ] },
-  pelican: { scale: 1, yawOffset: 0, amp: 0.5, parts: [
-    { anim: 'body', pos: [0, 0, 0], build: m => { m.box(0, -0.09, 0, 0.2, 0.18, 0.5, SK('pelican'), shade(SK('pelican'), 0.85)); m.box(0, -0.02, -0.32, 0.13, 0.03, 0.16, '#3d3630'); } },
-    { anim: 'head', pos: [0, 0.08, 0.26], build: m => { m.box(0, -0.02, 0.05, 0.11, 0.13, 0.14, '#f3efe2'); m.box(0, 0.0, 0.27, 0.05, 0.04, 0.32, '#e0a43a'); m.box(0, -0.06, 0.24, 0.04, 0.06, 0.2, '#c9783a'); } },
-    { anim: 'wing', pos: [-0.09, 0.03, 0.02], side: -1, build: m => { m.box(-0.27, 0, 0, 0.54, 0.025, 0.26, SK('pelican')); m.box(-0.59, 0, -0.02, 0.1, 0.026, 0.2, '#3d3630'); } },
-    { anim: 'wing', pos: [0.09, 0.03, 0.02], side: 1, build: m => { m.box(0.27, 0, 0, 0.54, 0.025, 0.26, SK('pelican')); m.box(0.59, 0, -0.02, 0.1, 0.026, 0.2, '#3d3630'); } },
-  ] },
-  fruit_bat: { scale: 1, yawOffset: 0, amp: 0.5, parts: [
-    { anim: 'body', pos: [0, 0, 0], build: m => { m.box(0, -0.05, 0, 0.09, 0.1, 0.18, SK('fruit_bat'), lighten(SK('fruit_bat'), 0.1)); m.box(0, -0.04, 0.06, 0.1, 0.09, 0.07, '#a8703a'); } },
-    { anim: 'head', pos: [0, 0.02, 0.11], build: m => { m.box(0, -0.02, 0.03, 0.08, 0.08, 0.09, '#7a5638'); m.box(0, -0.015, 0.09, 0.03, 0.03, 0.04, SK('fruit_bat')); m.pyramid(-0.028, 0.06, 0.02, 0.03, 0.03, 0.05, '#3a2a22'); m.pyramid(0.028, 0.06, 0.02, 0.03, 0.03, 0.05, '#3a2a22'); } },
-    { anim: 'wing', pos: [-0.045, 0.02, 0], side: -1, build: m => m.box(-0.2, 0, -0.01, 0.4, 0.012, 0.2, '#3a2a22') },
-    { anim: 'wing', pos: [0.045, 0.02, 0], side: 1, build: m => m.box(0.2, 0, -0.01, 0.4, 0.012, 0.2, '#3a2a22') },
-  ] },
-};
-
-/** Every species has a model. */
-export const MODEL_SPECIES = SPECIES_IDS;
-
-/** How many parts each species has. */
-export const PART_COUNTS: Record<string, number> = Object.fromEntries(MODEL_SPECIES.map(sp => [sp, speciesSpec(sp).parts.length]));
 
 const geoCache = new Map<string, THREE.BufferGeometry>();
 /** Optional replacement part shapes (e.g. from a Blender file), keyed `<species>:<part>`. Empty by default: the sculpted models are used. */
@@ -265,6 +93,8 @@ export interface AnimalModel {
   species: AnimalId;
   /** Placed and rotated (heading, ground tilt) by the layer. */
   root: THREE.Group;
+  /** Inside the root: body bob, lean and the hanging pose of a roosting bat. */
+  rig: THREE.Group;
   /** The sculpted model standing in for the parts (WORLD_ANIMALS), once loaded. */
   fig?: FolkFigure | null;
   parts: { mesh: THREE.Mesh; spec: PartSpec; base: THREE.Euler }[];
@@ -308,7 +138,7 @@ export function buildAnimalModel(species: AnimalId): AnimalModel {
   // Rest pose: attached parts (lower legs, hands, claws) sit at their parent's joint offset.
   for (const { mesh, spec: p } of parts) if (p.attach) { const par = parts[p.attach.to].mesh; mesh.position.set(par.position.x + p.attach.offset[0], par.position.y + p.attach.offset[1], par.position.z + p.attach.offset[2]); }
   root.scale.setScalar(spec.scale);
-  const model: AnimalModel = { species, root, parts, spec };
+  const model: AnimalModel = { species, root, rig, parts, spec, mats, lod: 0, cast: false, bump: true };
   useWorldModel(model);
   return model;
 }
@@ -319,11 +149,45 @@ function useWorldModel(model: AnimalModel): boolean {
   if (!id || model.fig) return false;
   const fig = createFolk(id, Math.random());
   if (!fig) return false;
-  for (const p of model.parts) p.mesh.visible = false;
+  model.rig.visible = false;
   fig.root.traverse(o => { o.userData.skipAutoShadow = true; });
+  // The stand-in's scale is on the root; the sculpted model is already life-size.
+  fig.root.scale.setScalar(1 / model.spec.scale);
   model.root.add(fig.root);
   model.fig = fig;
   return true;
+}
+
+/** Free a model's own materials (geometry is shared and freed by the layer). */
+export function disposeAnimalModel(m: AnimalModel): void { for (const mat of m.mats.values()) mat.dispose(); m.mats.clear(); }
+
+/** Give a model its own individual shade (deterministic from a 0..1 seed). */
+export function tintModel(m: AnimalModel, seed: number): void {
+  const [r, g, b] = tintFor(seed);
+  for (const mat of m.mats.values()) { const k = (mat.userData.gain as number | undefined) ?? 1; if (mat.userData.baseRoughness !== SKIN_LOOK.eye.roughness) mat.color.setRGB(r * k, g * k, b * k); }
+}
+
+/** Swap a model between the near (0) and far (1) level of detail. */
+export function setModelLod(m: AnimalModel, lod: 0 | 1): void {
+  if (m.lod === lod) return;
+  m.lod = lod;
+  m.parts.forEach((p, i) => {
+    p.mesh.geometry = partGeometry(m.species, i, lod);
+    p.mesh.visible = !(lod === 1 && (p.spec.anim === 'eyes' || p.spec.anim === 'ear')); // far animals skip the fine parts (fewer draw calls)
+  });
+}
+
+/** Fine surface bump detail on or off (low quality drops it); recompiles the model's materials only when it changes. */
+export function setModelBump(m: AnimalModel, on: boolean): void {
+  if (m.bump === on) return;
+  m.bump = on;
+  for (const mat of m.mats.values()) if (mat.map) { mat.bumpMap = on ? mat.map : null; mat.needsUpdate = true; }
+}
+
+function setCast(m: AnimalModel, on: boolean): void {
+  if (m.cast === on) return;
+  m.cast = on;
+  for (const p of m.parts) p.mesh.castShadow = on && p.spec.skin !== 'eye' && p.spec.skin !== 'membrane';
 }
 
 /** Triangle count of one model at full detail (all its parts; for budgets and tests). */
@@ -575,8 +439,6 @@ export class AnimalLayer {
   constructor(private scene: THREE.Scene) {
     this.group.name = 'island-animals';
     scene.add(this.group);
-    // The Blender shapes arrive a moment later (or never): swap them into the models already made.
-    void loadAnimalModels().then(parts => { if (parts && !this.disposed) this.useModels(parts); });
     // The big game's sculpted models: animals already out (as code-built stand-ins) change over when the files arrive.
     if (canLoadWorldModels()) void loadWorldModels(Object.values(WORLD_ANIMALS)).then(() => {
       if (this.disposed) return;
@@ -650,13 +512,49 @@ export class AnimalLayer {
         const dx = u.self.x - x, dz = u.self.z - z, d = Math.hypot(dx, dz);
         if (d < SHY_RANGE) { near = 1 - d / SHY_RANGE; look = wrapPi(Math.atan2(dx, dz) - h); }
       }
-      // Far animals keep their pose (cheap): only those within ~70 m animate their limbs.
-      if (e.model.fig) {
+      // Far animals keep their pose (cheap): only those within ~70 m animate their limbs, and only the near ones get full detail.
+      if (m.fig) {
         // A sculpted model: its own clips (or a sway for the ones without a skeleton). Curious when you come close.
         const still = e.asleep || e.sheltering || e.state === 'idle';
-        e.model.fig.setAct(near > 0.3 && !e.asleep && HOSTILE.has(e.model.species) ? 'attack' : still ? (near > 0.25 && !e.asleep ? 'look' : 'idle') : 'walk');
-        if ((x - u.focus.x) ** 2 + (z - u.focus.z) ** 2 < 90 * 90) e.model.fig.update(e.asleep ? dt * 0.3 : dt, u.t);
-      } else if ((x - u.focus.x) ** 2 + (z - u.focus.z) ** 2 < 70 * 70) animateModel(e.model, { t: u.t, state: e.asleep || e.sheltering ? 'idle' : e.state, seed: e.seed, near: e.asleep ? 0 : near, look, rest: e.rest, hunch: e.hunch });
+        m.fig.setAct(near > 0.3 && !e.asleep && HOSTILE.has(m.species) ? 'attack' : still ? (near > 0.25 && !e.asleep ? 'look' : 'idle') : 'walk');
+        if (dFocus2 < 90 * 90) m.fig.update(e.asleep ? dt * 0.3 : dt, u.t);
+      } else if (dFocus2 < ANIMATE_RANGE * ANIMATE_RANGE) {
+        const lod: 0 | 1 = dFocus2 > (m.lod ? 40 : 55) ** 2 ? 1 : 0;
+        setModelLod(m, lod);
+        setCast(m, u.quality === 'high' && dFocus2 < SHADOW_RANGE * SHADOW_RANGE && !(spec.family === 'flyer' || spec.family === 'bat'));
+        // Lie on the slope: pitch / roll to the ground, capped and eased.
+        const flying = spec.family === 'flyer' || spec.family === 'bat' || e.state === 'fly';
+        if (!flying && dFocus2 < 50 * 50) {
+          const tl = groundTilt(groundY, x, z, yaw, spec.halfLen * sc, spec.halfWid * sc);
+          e.pitch = easeTo(e.pitch, tl.pitch, dt, 6); e.roll = easeTo(e.roll, tl.roll, dt, 6);
+        }
+        animateModel(m, { t: u.t, state: e.asleep || e.sheltering ? 'idle' : e.state, seed: e.seed, near: e.asleep ? 0 : near, look, rest: e.rest, hunch: e.hunch, stride: e.stride, move: e.move, tiltPitch: e.pitch, tiltRoll: e.roll });
+        if (fx && !flying && e.fade > 0.5) this.groundEffects(fx, e, x, y, z, yaw, prevStride, Math.sqrt(dFocus2), u.quality, moved, dt);
+      } else if (m.lod === 0) setModelLod(m, 1);
+      if (m.lod === 1 && dFocus2 > 60 * 60 && m.cast) setCast(m, false);
+      if (m.mats.size) for (const mat of m.mats.values()) if (Math.abs((mat.userData.wet as number | undefined ?? 0) - this.wet) > 0.03) { mat.userData.wet = this.wet; applyWetness(mat, this.wet); }
+    }
+    if (fx) fx.update(dt);
+  }
+
+  /** Contact shadow under the animal, and dust / prints / splashes where a foot lands. */
+  private groundEffects(fx: GroundFx, e: Entry, x: number, y: number, z: number, yaw: number, prevStride: number, dist: number, q: Quality, moved: number, dt: number): void {
+    const m = e.model, spec = m.spec, sc = spec.scale;
+    const st = contactStrength(q, dist) * e.fade * (1 - 0.6 * e.rest);
+    if (st > 0.01) {
+      const d = 0.4, gx = (groundY(x + d, z) - groundY(x - d, z)) / (2 * d), gz = (groundY(x, z + d) - groundY(x, z - d)) / (2 * d), l = Math.hypot(gx, 1, gz);
+      fx.shadow(x, y + 0.015, z, -gx / l, 1 / l, -gz / l, Math.max(spec.halfLen, spec.halfWid) * 2.1 * sc, st);
+    }
+    if (!LEAVES_PRINTS.has(m.species) || e.state !== 'walk' || e.move < 0.5 || dist > 40 || dt <= 0) return;
+    // A foot lands each time a leg's cycle wraps (its stance begins).
+    for (const p of spec.parts) {
+      if (p.anim !== 'leg' || p.tag === 'arm') continue;
+      const ph = (p.phase ?? 0) / TAU;
+      if (Math.floor(e.stride + ph) === Math.floor(prevStride + ph)) continue;
+      const s = p.side ?? 1, sn = Math.sin(yaw), cs = Math.cos(yaw);
+      const lx = p.pos[0] * sc, lz = p.pos[2] * sc;
+      const fxp = x + lx * cs + lz * sn, fzp = z - lx * sn + lz * cs, gy = groundY(fxp, fzp);
+      fx.footfall(fxp, gy, fzp, yaw, s > 0 ? -1 : 1, footSurface(gy), moved / Math.max(dt, 1e-3), dist);
     }
   }
 

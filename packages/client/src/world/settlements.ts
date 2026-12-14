@@ -386,10 +386,10 @@ const smooth = (a: number, b: number, v: number) => { const t = Math.max(0, Math
 
 interface VillagerProps { lantern: THREE.Group | null; mug: THREE.Mesh | null }
 /** What the crowd needs of a body: the code-built Character, or a world model (world/folk.ts) behind the same calls. */
-type VillagerBody = Pick<Character, 'root' | 'setPose' | 'update' | 'dispose'> & { model?: boolean };
+type VillagerBody = Pick<Character, 'root' | 'setPose' | 'update' | 'dispose' | 'setLookTarget' | 'setLocomotion'> & { model?: boolean };
 interface VillagerSlot {
   id: string; v: Villager; settlement: Settlement; index: number;
-  char: VillagerBody | null; y: number; pose: Pose; scale: number;
+  char: VillagerBody | null; loco?: NpcLoco; y: number; pose: Pose; scale: number;
   /** Where the villager stands now (moves toward the routine's spot), and the 0..1 fade of their presence. */
   x: number; z: number; yaw: number; fade: number; props: VillagerProps | null;
 }
@@ -599,7 +599,7 @@ export class VillagerCrowd {
 
   private add(s: VillagerSlot): void {
     const role = s.v.role === 'merchant' ? 'merchant' : 'npc_sailor';
-    const char: VillagerBody = modelBody(s.id, s.v.role) ?? createCharacter({ look: npcLook(s.id, role), role, owner: s.v.role === 'merchant' ? 'merchant' : 'npc', quality: this.quality });
+    const char: VillagerBody = modelBody(s.id, s.v.role) ?? createCharacter({ look: npcLook(s.id, role), role, owner: s.v.role === 'merchant' ? 'merchant' : 'npc', quality: this.quality, archetype: archetypeForVillager(s.v.role, s.id, villagerPost(s)), npcId: s.id });
     char.root.position.set(s.x - this.def.x, s.y, s.z - this.def.z);
     char.root.rotation.y = s.yaw;
     char.root.scale.setScalar(s.scale);
