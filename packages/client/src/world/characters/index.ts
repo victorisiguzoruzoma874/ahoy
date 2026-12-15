@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import type { CharacterRole, FactionId } from '@ahoy/shared';
 import type { Quality } from '../../state/store';
 import { CharacterFigure } from './figure';
+import { AxeCaptain } from './axe-captain';
 import type { Locomotion } from './locomotion';
 import { referenceFor, useReferenceCast, type ReferenceId } from './reference-cast';
 import { archetypeDef, archetypeOfReference, archetypeReference, heldFor, referenceForNpc, type ArchetypeId } from './archetypes';
@@ -112,7 +113,12 @@ export interface Character {
  * Pose conventions: deck poses stand on y = 0; 'tread'/'swim' hang below y = 0 = the water surface; 'climb' faces a hull
  * face ~0.3 m ahead (+Z). Station extras (helm wheel grip, etc.) are exported from './layout'.
  */
-export function createCharacter(opts: CharacterOptions): Character {
+export function createCharacter(opts: CharacterOptions, standIn = false): Character {
+  // The Axe Captain is the player captain: the local player, the lobby showcase and every human captain. NPCs (archetypes, NPC ids, NPC crew) keep their own models.
+  // The code-built sea captain stands in underneath until the model has loaded.
+  if (!standIn && !opts.archetype && !opts.npcId && (opts.own || (opts.role === 'captain' && opts.owner !== 'npc'))) {
+    return new AxeCaptain(createCharacter({ ...opts, referenceId: opts.referenceId ?? (opts.own ? 'player-captain' : undefined) }, true), opts.quality);
+  }
   let ref: ReferenceId | 'custom' | undefined = opts.referenceId;
   if (!ref) {
     if (!useReferenceCast()) ref = 'custom';

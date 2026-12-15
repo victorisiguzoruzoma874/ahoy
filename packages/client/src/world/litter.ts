@@ -15,6 +15,8 @@ export const LITTER_KINDS: readonly LitterKind[] = ['fern', 'shrub', 'branch', '
 
 /** Camera distance (m) beyond which litter fades out, by quality. */
 export const LITTER_FAR: Record<Quality, number> = { low: 45, medium: 70, high: 100 };
+/** Side (m) of the squares the litter of each kind is split into for culling. */
+export const LITTER_CHUNK = 64;
 /** Share of candidate litter kept, by quality. */
 const LITTER_KEEP: Record<Quality, number> = { low: 0.45, medium: 0.75, high: 1 };
 
@@ -296,6 +298,7 @@ export class LitterView {
   readonly swayMaterial: THREE.MeshStandardMaterial;
   readonly counts: Partial<Record<LitterKind, number>> = {};
   private uFar = { value: 80 };
+  private chunks: { mesh: THREE.InstancedMesh; x: number; z: number; r: number }[] = [];
 
   constructor(def: IslandDef, grid: TerrainGrid, quality: Quality, wind?: WindUniforms) {
     this.group.name = `litter:${def.id}`;
@@ -313,23 +316,39 @@ export class LitterView {
       this.counts[kind] = items.length;
       if (!items.length) continue;
       const leafy = kind === 'fern' || kind === 'shrub';
-      const im = new THREE.InstancedMesh(shapes[kind], leafy ? this.swayMaterial : this.material, items.length);
-      items.forEach((it, i) => {
-        e.set(it.roll, it.yaw, it.pitch, 'YXZ');
-        q.setFromEuler(e);
-        m4.compose(v.set(it.x, it.y, it.z), q, sc.set(it.sx, it.sy, it.sz));
-        im.setMatrixAt(i, m4);
-        im.setColorAt(i, c.setScalar(it.tint));
-      });
-      im.instanceMatrix.needsUpdate = true;
-      if (im.instanceColor) im.instanceColor.needsUpdate = true;
-      im.computeBoundingSphere();
-      im.receiveShadow = true;
-      im.castShadow = kind === 'log' || kind === 'shrub';
-      im.userData.skipAutoShadow = true;
-      im.name = `litter:${kind}`;
-      this.group.add(im);
+      // Spatial chunks (LITTER_CHUNK m squares): litter shrinks to nothing past LITTER_FAR from the camera, so only the chunks near it need
+      // drawing (distance-checked in update()) and only the chunks inside the shadow box cast shadows. One draw per chunk instead of one
+      // island-wide draw with hundreds of thousands of invisible triangles.
+      const cells = new Map<string, typeof items>();
+      for (const it of items) { const k = `${Math.floor(it.x / LITTER_CHUNK)},${Math.floor(it.z / LITTER_CHUNK)}`; let l = cells.get(k); if (!l) cells.set(k, l = []); l.push(it); }
+      for (const [ck, list] of cells) {
+        const im = new THREE.InstancedMesh(shapes[kind], leafy ? this.swayMaterial : this.material, list.length);
+        list.forEach((it, i) => {
+          e.set(it.roll, it.yaw, it.pitch, 'YXZ');
+          q.setFromEuler(e);
+          m4.compose(v.set(it.x, it.y, it.z), q, sc.set(it.sx, it.sy, it.sz));
+          im.setMatrixAt(i, m4);
+          im.setColorAt(i, c.setScalar(it.tint));
+        });
+        im.instanceMatrix.needsUpdate = true;
+        if (im.instanceColor) im.instanceColor.needsUpdate = true;
+        im.computeBoundingSphere();
+        im.receiveShadow = true;
+        im.castShadow = kind === 'log' || kind === 'shrub';
+        im.userData.skipAutoShadow = true;
+        im.name = `litter:${kind}`;
+        this.group.add(im);
+        const bs = im.boundingSphere!;
+        this.chunks.push({ mesh: im, x: bs.center.x, z: bs.center.z, r: bs.radius });
+        void ck;
+      }
     }
+  }
+
+  /** Per frame: chunks wholly beyond the fade distance are not drawn (their instances are shrunk to nothing there anyway). */
+  update(camX: number, camZ: number): void {
+    const far = this.uFar.value;
+    for (const c of this.chunks) c.mesh.visible = Math.hypot(c.x - camX, c.z - camZ) - c.r < far;
   }
 
   /** Hide the whole layer when the island is far (its parts also fade out past LITTER_FAR in the shader). */

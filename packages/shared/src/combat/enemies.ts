@@ -50,7 +50,7 @@ export interface EnemyDef {
   /** Look kit for the procedural character (mapped outside Appearance packing). */
   /** Radius (m) of the body for the player's melee hits (default 0.4): the bigger animals can be hit from further away. */
   bodyRadius?: number;
-  kit: { build: 0 | 1 | 2; scale: number; hat: string; coat: string; prop: string; mask: boolean; /** Wildlife: drawn as this animal instead of a humanoid. */ animal?: 'snake' | 'boar' | 'wraith' | 'croc' | 'killer_croc' | 'chimp' | 'gorilla' | 'wolf'; /** Look variant of the animal: 'silverback' = the troop leader (a bigger, grey-backed gorilla). */ variant?: 'silverback' | 'lesser' | 'alpha' | 'boss' };
+  kit: { build: 0 | 1 | 2; scale: number; hat: string; coat: string; prop: string; mask: boolean; /** Wildlife: drawn as this animal instead of a humanoid. */ animal?: 'snake' | 'boar' | 'wraith' | 'croc' | 'killer_croc' | 'chimp' | 'gorilla' | 'wolf' | 'tiger'; /** Look variant of the animal: 'silverback' = the troop leader (a bigger, grey-backed gorilla). */ variant?: 'silverback' | 'lesser' | 'alpha' | 'boss' };
   xpTier: 1 | 2 | 3;
 }
 const A = (a: Partial<EnemyAttack> & Pick<EnemyAttack, 'id' | 'kind' | 'windupSec' | 'reach' | 'damage'>): EnemyAttack => ({
@@ -168,7 +168,8 @@ export const PRIMATE_TUNING = {
    * The Mound's honour guard (Saltwick only): silverbacks flank the gate, gorillas and chimps stand sentry inside the stones. They wake at the same
    * range as any primate but call every guard within `callRadius`, so the whole ring turns on an intruder; the leash keeps them inside the arena.
    */
-  guards: { silverbacks: 2, gorillas: 4, chimps: 4, wander: 2.5, leash: 30, respawnSec: 150, ringRadius: 13, gateInset: 7 },
+  /** ringRadius 31 = PIT_RING_R (25) + 6: the guard stands round the OUTSIDE of the stones, not inside the arena. */
+  guards: { silverbacks: 2, gorillas: 4, chimps: 4, wander: 2.5, leash: 30, respawnSec: 150, ringRadius: 31, gateInset: 7 },
 } as const;
 
 /**
@@ -190,7 +191,7 @@ export const WOLF_TUNING = {
     hp: 170, armor: 0.2, poise: 12, moveSpeed: 1.8, chaseSpeed: 6.2, sightRange: 16, hearRange: 12, reactSec: 0.6, fov: 3.4, loseSec: 5, callRadius: 18, scale: 2.1, bodyRadius: 1.3,
     bite: { windupSec: 0.7, activeSec: 0.25, recoverSec: 1.0, reach: 3.2, halfArc: 0.75, damage: 6, staggerPower: 3, knockback: 1.2, parryable: true, weight: 3, maxDist: 4.2 },
     lunge: { windupSec: 0.9, activeSec: 0.42, recoverSec: 1.4, reach: 6.5, halfArc: 0.5, damage: 8, staggerPower: 5, knockback: 2.6, parryable: false, weight: 2, minDist: 4.2, maxDist: 8.5 },
-    lootTable: 'enemy.wolf',
+    lootTable: 'enemy.wolf_alpha',
   },
   /** The pack leader: far bigger and tougher; a long, slow-to-start lunge and a bite that can be parried. */
   boss: {
@@ -199,6 +200,21 @@ export const WOLF_TUNING = {
     lunge: { windupSec: 1.05, activeSec: 0.5, recoverSec: 1.8, reach: 10, halfArc: 0.5, damage: 15, staggerPower: 8, knockback: 3.6, parryable: false, weight: 2, minDist: 6.5, maxDist: 12 },
     lootTable: 'enemy.wolf_leader',
   },
+} as const;
+
+/**
+ * Island tigers (shared/tiger-spawns.ts): on every island but Whisper Steps. They are the easy big cat: they stalk, bite and spring, but a few sword hits
+ * bring one down (hp well under a gorilla's) and every blow is mild. Their fang is worth good gold to a merchant. EVERY number lives here.
+ */
+export const TIGER_TUNING = {
+  pursue: { keepRange: 10, giveUpRange: 18 },
+  wander: 8, leash: 22, respawnSec: 100,
+  hp: 40, armor: 0, poise: 3, moveSpeed: 1.6, chaseSpeed: 5.2, sightRange: 14, hearRange: 9, reactSec: 0.7, fov: 3.2, loseSec: 4, callRadius: 0, scale: 1, bodyRadius: 1.0,
+  bite: { windupSec: 0.65, activeSec: 0.25, recoverSec: 1.0, reach: 2.4, halfArc: 0.7, damage: 4, staggerPower: 2, knockback: 0.7, parryable: true, weight: 3, maxDist: 3.2 },
+  pounce: { windupSec: 0.9, activeSec: 0.4, recoverSec: 1.4, reach: 5.0, halfArc: 0.5, damage: 5, staggerPower: 3, knockback: 1.6, parryable: false, weight: 2, minDist: 3.2, maxDist: 6.5 },
+  lootTable: 'enemy.tiger',
+  /** One tiger per this many metres of island radius, between `min` and `max` (the same count the decorative tigers had). */
+  perRadius: 43, min: 2, max: 6, homeSeparation: 28, seed: 0x71c3,
 } as const;
 
 const silverDamage = (n: number): number => Math.round(n * PRIMATE_TUNING.silverback.damageMult);
@@ -281,6 +297,11 @@ export const ENEMIES: Readonly<Record<EnemyArchetypeId, EnemyDef>> = {
     pursue: WOLF_TUNING.pursue, retreatHpFrac: 0, shielded: false, lootTable: WOLF_TUNING.boss.lootTable,
     attacks: [A({ id: 'bite', kind: 'melee', ...WOLF_TUNING.boss.bite }), A({ id: 'lunge', kind: 'pounce', ...WOLF_TUNING.boss.lunge })],
     kit: { build: 2, scale: WOLF_TUNING.boss.scale, hat: 'none', coat: 'hide', prop: 'none', mask: false, animal: 'wolf', variant: 'boss' }, xpTier: 3 },
+  tiger: { id: 'tiger', name: 'Tiger', hp: TIGER_TUNING.hp, armor: TIGER_TUNING.armor, poise: TIGER_TUNING.poise, moveSpeed: TIGER_TUNING.moveSpeed, chaseSpeed: TIGER_TUNING.chaseSpeed, bodyRadius: TIGER_TUNING.bodyRadius,
+    perception: P(TIGER_TUNING.sightRange, TIGER_TUNING.hearRange, TIGER_TUNING.reactSec, TIGER_TUNING.fov, TIGER_TUNING.loseSec), blockChance: 0, evadeChance: 0, preferredDist: 0, flanks: true, callRadius: TIGER_TUNING.callRadius, wander: TIGER_TUNING.wander,
+    pursue: TIGER_TUNING.pursue, retreatHpFrac: 0, shielded: false, lootTable: TIGER_TUNING.lootTable,
+    attacks: [A({ id: 'bite', kind: 'melee', ...TIGER_TUNING.bite }), A({ id: 'lunge', kind: 'pounce', ...TIGER_TUNING.pounce })],
+    kit: { build: 2, scale: TIGER_TUNING.scale, hat: 'none', coat: 'hide', prop: 'none', mask: false, animal: 'tiger' }, xpTier: 1 },
   boar: { id: 'boar', name: 'Wild Boar', hp: 38, armor: 0, poise: 4, moveSpeed: 1.1, chaseSpeed: 4.6, perception: P(5, 6, 0.6, 2.2, 5), blockChance: 0, evadeChance: 0, preferredDist: 0, flanks: false, callRadius: 0, retreatHpFrac: 0, shielded: false, lootTable: 'enemy.boar',
     attacks: [A({ id: 'gore', kind: 'melee', windupSec: 0.6, recoverSec: 1, reach: 1.5, halfArc: 0.6, damage: 10, staggerPower: 4, knockback: 1.2 })], kit: { build: 1, scale: 0.8, hat: 'none', coat: 'shirt', prop: 'none', mask: false, animal: 'boar' }, xpTier: 1 },
 };
@@ -290,7 +311,7 @@ export function wraithVariant(role: 'roamer' | 'guard' | 'cave', wander?: number
   const base = ENEMIES.wraith, v: Partial<EnemyDef> = wander ? { wander } : {};
   if (role === 'roamer') return v;
   const t = WRAITH_TUNING.tiers[role];
-  return { ...v, hp: t.hp, armor: t.armor, poise: t.poise, perception: { ...base.perception, sightRange: t.sightRange }, attacks: base.attacks.map(a => ({ ...a, damage: t.damage })) };
+  return { ...v, lootTable: role === 'guard' ? 'enemy.wraith_guard' : 'enemy.wraith_cave', hp: t.hp, armor: t.armor, poise: t.poise, perception: { ...base.perception, sightRange: t.sightRange }, attacks: base.attacks.map(a => ({ ...a, damage: t.damage })) };
 }
 
 export const getEnemy = (id: EnemyArchetypeId): EnemyDef | undefined => ENEMIES[id];

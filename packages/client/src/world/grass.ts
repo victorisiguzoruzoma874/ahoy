@@ -17,6 +17,7 @@ import { hash, islandLayout, noise2, type IslandDef } from '@ahoy/shared';
 import type { Quality } from '../state/store';
 import type { WindUniforms } from './islandweather';
 import { GROUND_CHANNELS, gridHeight, gridSample, type TerrainGrid } from './islands';
+import { ANISOTROPY } from './quality';
 
 /** Cell size (m). */
 export const GRASS_CELL = 32;
@@ -131,7 +132,7 @@ export function grassTexture(): THREE.Texture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.ClampToEdgeWrapping; tex.wrapT = THREE.ClampToEdgeWrapping;
-  tex.anisotropy = 4;
+  tex.anisotropy = ANISOTROPY;
   bladeTex = tex;
   return tex;
 }
@@ -223,10 +224,17 @@ function segDist(px: number, pz: number, s: Keepouts['segs'][number]): number {
  */
 export function grassClumps(def: IslandDef, grid: TerrainGrid, x0: number, z0: number, q: GrassQuality, keep: Keepouts): GrassClump[] {
   const out: GrassClump[] = [];
+  grassClumpRows(def, grid, x0, z0, q, keep, 0, Math.floor(GRASS_CELL / q.spacing), out);
+  out.sort((a, b) => a.rank - b.rank);
+  return out;
+}
+
+/** Rows [i0, i1) of a cell's candidate grid appended to `out` (unsorted): the same clumps `grassClumps` yields, so a cell can be generated a few rows per frame. */
+export function grassClumpRows(def: IslandDef, grid: TerrainGrid, x0: number, z0: number, q: GrassQuality, keep: Keepouts, i0: number, i1: number, out: GrassClump[]): void {
   const s = def.seed, sp = q.spacing, n = Math.floor(GRASS_CELL / sp);
   const ci = Math.round(x0 / GRASS_CELL), cj = Math.round(z0 / GRASS_CELL);
   const ch = (k: number, x: number, z: number) => gridSample(grid, grid.cover, GROUND_CHANNELS, k, x, z);
-  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) {
+  for (let i = i0; i < Math.min(n, i1); i++) for (let j = 0; j < n; j++) {
     const hk = (k: number) => hash(ci * 4096 + i, cj * 4096 + j, s * 31 + k);
     const x = x0 + (i + 0.15 + 0.7 * hk(1)) * sp, z = z0 + (j + 0.15 + 0.7 * hk(2)) * sp;
     const y = gridHeight(grid, x, z);
@@ -262,8 +270,6 @@ export function grassClumps(def: IslandDef, grid: TerrainGrid, x0: number, z0: n
     _c.lerp(_t, 0.3).multiplyScalar(0.92 + hk(6) * 0.18);
     out.push({ x, y: y - 0.02, z, yaw: hk(7) * Math.PI * 2, size: 0.75 + 0.6 * hk(8), h, r: _c.r, g: _c.g, b: _c.b, rank: hk(9) });
   }
-  out.sort((a, b) => a.rank - b.rank);
-  return out;
 }
 
 /** Keep-outs of one island near a square (the layout's paths, buildings, sites and plazas within `pad` m). */
@@ -290,6 +296,13 @@ function keepoutsNear(def: IslandDef, x0: number, z0: number, x1: number, z1: nu
 // ───────── Field (one island) ─────────
 
 interface Cell { key: string; x0: number; z0: number; mesh: THREE.InstancedMesh | null; total: number; lastUsed: number }
+/** A cell being generated a few rows per frame (nothing is drawn for it until it is complete). */
+interface Job { key: string; x0: number; z0: number; row: number; out: GrassClump[]; keep: Keepouts; d: number }
+/** Generation work per frame (ms of the main thread) and rows per slice: the nearest missing cell is served first. */
+export const GRASS_BUDGET_MS = 2.5;
+const ROWS_PER_SLICE = 6;
+/** Finished cells kept after they leave range (their clumps, not their meshes) so walking back costs no generation. */
+const CLUMP_CACHE = 36;
 
 /**
  * The grass of one island: cells around the camera built on demand (a few per frame), their draw count set by distance
@@ -304,6 +317,12 @@ export class GrassField {
   readonly material: THREE.MeshStandardMaterial;
   readonly uniforms: GrassUniforms;
   private frame = 0;
+  private jobs = new Map<string, Job>();
+  private clumpCache = new Map<string, GrassClump[]>();
+  private want: { key: string; x0: number; z0: number; d: number }[] = [];
+  private wantAt = { x: Infinity, z: Infinity };
+  /** Generation statistics for the perf harness. */
+  readonly stats = { cellsBuilt: 0, cacheHits: 0, genMs: 0, slices: 0 };
   private m4 = new THREE.Matrix4(); private qn = new THREE.Quaternion(); private v3 = new THREE.Vector3(); private s3 = new THREE.Vector3();
   private up = new THREE.Vector3(0, 1, 0); private col = new THREE.Color();
 
@@ -329,6 +348,51 @@ export class GrassField {
     const reach = def.radius * 1.3 + far;
     if (Math.hypot(cam.x - def.x, cam.z - def.z) > reach) { this.dropAll(); this.group.visible = false; return; }
     this.group.visible = true;
+    // The wanted cells (sorted nearest first) only change when the camera has moved a little: not recomputed every frame.
+    if (Math.hypot(cam.x - this.wantAt.x, cam.z - this.wantAt.z) > 0.75) { this.wantAt.x = cam.x; this.wantAt.z = cam.z; this.refreshWant(cam, far); }
+    const t0 = performance.now();
+    let spent = 0, started = 0;
+    for (const w of this.want) {
+      let c = this.cells.get(w.key);
+      if (!c) {
+        // Not built yet: serve from the clump cache, else generate a few rows this frame (nearest first, within the time budget).
+        const cached = this.clumpCache.get(w.key);
+        if (cached) { this.clumpCache.delete(w.key); this.clumpCache.set(w.key, cached); this.stats.cacheHits++; c = this.finish(w.key, w.x0, w.z0, cached); }
+        else if (spent < GRASS_BUDGET_MS && (started < q.buildPerFrame + 1)) {
+          let job = this.jobs.get(w.key);
+          if (!job) {
+            if (this.rejects(w.x0, w.z0)) { c = this.finish(w.key, w.x0, w.z0, []); }
+            else { job = { key: w.key, x0: w.x0, z0: w.z0, row: 0, out: [], keep: keepoutsNear(this.def, w.x0, w.z0, w.x0 + GRASS_CELL, w.z0 + GRASS_CELL), d: w.d }; this.jobs.set(w.key, job); }
+          }
+          if (job) {
+            const n = Math.floor(GRASS_CELL / q.spacing);
+            while (job.row < n && spent < GRASS_BUDGET_MS) {
+              const s0 = performance.now();
+              grassClumpRows(this.def, this.grid, job.x0, job.z0, q, job.keep, job.row, job.row + ROWS_PER_SLICE, job.out);
+              job.row += ROWS_PER_SLICE; this.stats.slices++;
+              spent += performance.now() - s0;
+            }
+            started++;
+            if (job.row >= n) { job.out.sort((a, b) => a.rank - b.rank); this.jobs.delete(job.key); c = this.finish(job.key, job.x0, job.z0, job.out); }
+          }
+        }
+        if (!c) continue;
+      }
+      c.lastUsed = this.frame;
+      if (c.mesh) {
+        const share = grassShare(q, w.d);
+        c.mesh.count = Math.min(c.total, Math.ceil(c.total * Math.min(1, share + 0.07)));
+        c.mesh.visible = c.mesh.count > 0;
+      }
+    }
+    this.stats.genMs += performance.now() - t0;
+    // Jobs for cells that left the wanted ring are abandoned.
+    if (this.jobs.size) { const keep = new Set(this.want.map(w => w.key)); for (const k of this.jobs.keys()) if (!keep.has(k)) this.jobs.delete(k); }
+    // Drop cells that have been out of range for a while (a little hysteresis so turning around does not rebuild).
+    for (const [k, c] of this.cells) if (this.frame - c.lastUsed > 90) this.dispose(k, c);
+  }
+
+  private refreshWant(cam: THREE.Vector3, far: number): void {
     const cx0 = Math.floor((cam.x - far) / GRASS_CELL), cx1 = Math.floor((cam.x + far) / GRASS_CELL);
     const cz0 = Math.floor((cam.z - far) / GRASS_CELL), cz1 = Math.floor((cam.z + far) / GRASS_CELL);
     const want: { key: string; x0: number; z0: number; d: number }[] = [];
@@ -340,33 +404,27 @@ export class GrassField {
       want.push({ key: `${i},${j}`, x0, z0, d });
     }
     want.sort((a, b) => a.d - b.d);
-    let built = 0;
-    for (const w of want) {
-      let c = this.cells.get(w.key);
-      if (!c) {
-        if (built >= q.buildPerFrame) continue;
-        c = this.build(w.key, w.x0, w.z0);
-        built++;
-      }
-      c.lastUsed = this.frame;
-      if (c.mesh) {
-        const share = grassShare(q, w.d);
-        c.mesh.count = Math.min(c.total, Math.ceil(c.total * Math.min(1, share + 0.07)));
-        c.mesh.visible = c.mesh.count > 0;
-      }
-    }
-    // Drop cells that have been out of range for a while (a little hysteresis so turning around does not rebuild).
-    for (const [k, c] of this.cells) if (this.frame - c.lastUsed > 90) this.dispose(k, c);
+    this.want = want;
   }
 
-  private build(key: string, x0: number, z0: number): Cell {
+  /** A cell with no dry land at its corners and centre (and far from the island) has no grass. */
+  private rejects(x0: number, z0: number): boolean {
     const def = this.def;
+    const probe = [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0.5]].some(([a, b]) => gridHeight(this.grid, x0 + a * GRASS_CELL, z0 + b * GRASS_CELL) > 0.4);
+    return !probe && Math.hypot(x0 + GRASS_CELL / 2 - def.x, z0 + GRASS_CELL / 2 - def.z) > def.radius * 1.25;
+  }
+
+  /** The cell from its sorted clumps: one InstancedMesh (matrices, colours and the per-clump rank), bounds for culling. */
+  private finish(key: string, x0: number, z0: number, clumps: GrassClump[]): Cell {
+    const cell = this.build(key, x0, z0, clumps);
+    this.stats.cellsBuilt++;
+    if (clumps.length) { this.clumpCache.delete(key); this.clumpCache.set(key, clumps); while (this.clumpCache.size > CLUMP_CACHE) this.clumpCache.delete(this.clumpCache.keys().next().value as string); }
+    return cell;
+  }
+
+  private build(key: string, x0: number, z0: number, clumps: GrassClump[]): Cell {
     const cell: Cell = { key, x0, z0, mesh: null, total: 0, lastUsed: this.frame };
     this.cells.set(key, cell);
-    // Quick reject: a cell with no dry land at its corners and centre (and far from the island) has no grass.
-    const probe = [[0, 0], [1, 0], [0, 1], [1, 1], [0.5, 0.5]].some(([a, b]) => gridHeight(this.grid, x0 + a * GRASS_CELL, z0 + b * GRASS_CELL) > 0.4);
-    if (!probe && Math.hypot(x0 + GRASS_CELL / 2 - def.x, z0 + GRASS_CELL / 2 - def.z) > def.radius * 1.25) return cell;
-    const clumps = grassClumps(def, this.grid, x0, z0, this.q, keepoutsNear(def, x0, z0, x0 + GRASS_CELL, z0 + GRASS_CELL));
     if (!clumps.length) return cell;
     const im = new THREE.InstancedMesh(this.geo, this.material, clumps.length);
     const rank = new Float32Array(clumps.length);
@@ -409,7 +467,7 @@ export class GrassField {
     this.cells.delete(key);
   }
 
-  private dropAll(): void { for (const [k, c] of this.cells) this.dispose(k, c); }
+  private dropAll(): void { for (const [k, c] of this.cells) this.dispose(k, c); this.jobs.clear(); this.wantAt.x = Infinity; }
 
   destroy(): void {
     this.dropAll();

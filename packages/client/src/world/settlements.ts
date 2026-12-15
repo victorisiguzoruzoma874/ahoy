@@ -22,6 +22,9 @@ import { archetypeForVillager, type VillagerPost } from './characters/archetypes
 import { Mesher, hashStr } from './mesher';
 import { routineFade } from './islandlife';
 import { Herd, herdTargets } from './herd';
+
+/** Farmers' cattle are switched off (the cows were removed from the world). */
+const HERDS_ENABLED = false;
 import { applyBuildingDetail } from './building-textures';
 import { detailedBoatShed, detailedHut, detailedWell, dockExtras, stallExtras, timberBuilding } from './building-detail';
 import { HAUNTED_ISLAND, ruinedBuilding } from './ruined-landing';
@@ -578,7 +581,8 @@ export class VillagerCrowd {
 
   /** Farmers' cattle: follow the farmer out to pasture, graze about them, and are penned behind the house when the farmer is in. */
   private tendHerds(dt: number, t: number, focus: THREE.Vector3, cap: number, routines: Map<VillagerSlot, VillagerRoutine | null>): void {
-    for (const s of this.slots) {
+    // Cows are removed from the game: no herd is ever created (herd.ts is kept for when they return).
+    if (HERDS_ENABLED) for (const s of this.slots) {
       if (s.v.role !== 'farmer') continue;
       const d = Math.hypot(s.x - focus.x, s.z - focus.z);
       if (cap === 0 || d > VILLAGER_FAR) { s.herd?.dispose(); s.herd = undefined; continue; }

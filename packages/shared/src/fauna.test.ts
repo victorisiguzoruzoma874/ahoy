@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { ANIMALS, ANIMAL_IDS, ISLANDS, SPOT_RANGE, animalAt, animalsNear, groundY, islandHomes, landAt, pushOutOfStructures, spottableAnimals, villageOf } from './index.js';
 
+/** Species no longer placed on any island (the species definitions stay so saved data and models keep working). */
+const REMOVED = ['goat', 'boar', 'deer', 'highland_cattle', 'elephant'] as const;
+
 describe('island animals', () => {
-  it('give every island farm animals, forest wildlife, beach creatures, goats on the heights and gulls', () => {
+  it('give every island farm animals, forest wildlife, beach creatures and gulls (no goats, boars, deer, cattle or elephants: removed)', () => {
     for (const i of ISLANDS) {
       const kinds = new Set(islandHomes(i).map(h => h.species));
-      for (const s of ['chicken', 'pig', 'dog', 'goat', 'crab', 'tortoise', 'boar', 'monkey', 'parrot', 'seagull'] as const) expect(kinds.has(s), `${i.id} ${s}`).toBe(true);
+      for (const s of ['chicken', 'pig', 'dog', 'crab', 'tortoise', 'monkey', 'parrot', 'seagull'] as const) expect(kinds.has(s), `${i.id} ${s}`).toBe(true);
+      for (const s of REMOVED) expect(kinds.has(s), `${i.id} ${s} removed`).toBe(false);
       expect(islandHomes(i).length).toBeGreaterThan(40);
     }
-    expect(new Set(ISLANDS.flatMap(i => islandHomes(i).map(h => h.species))).size).toBe(ANIMAL_IDS.length);
+    expect(new Set(ISLANDS.flatMap(i => islandHomes(i).map(h => h.species))).size).toBe(ANIMAL_IDS.length - REMOVED.length);
     for (const id of ANIMAL_IDS) { expect(ANIMALS[id].name.length).toBeGreaterThan(2); expect(ANIMALS[id].blurb.length).toBeGreaterThan(10); }
   });
   it('have unique ids and are deterministic', () => {

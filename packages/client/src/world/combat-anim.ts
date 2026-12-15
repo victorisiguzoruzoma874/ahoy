@@ -30,9 +30,9 @@ export function enemyAttackClip(a: Pick<EnemyAttack, 'kind' | 'windupSec' | 'act
 /** What a hit does to the *target's* animation. Parry beats stagger beats nothing. */
 export function reactionClip(e: Pick<HitEvent, 'parried' | 'blocked' | 'staggered' | 'guardBroken' | 'killed'>): Clip | null {
   if (e.killed) return { pose: 'fall', sec: 1.1, hold: true };
-  if (e.parried) return { pose: 'parry', sec: 0.4 };
+  if (e.parried) return { pose: 'parry', sec: 0.7 };
   if (e.guardBroken || e.staggered) return { pose: 'stagger', sec: 0.6 };
-  if (e.blocked) return { pose: 'parry', sec: 0.3 };
+  if (e.blocked) return { pose: 'parry', sec: 0.7 };
   return null;
 }
 

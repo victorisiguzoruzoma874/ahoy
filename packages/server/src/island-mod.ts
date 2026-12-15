@@ -2,7 +2,7 @@
 // place that connects them to Game (players, swimmers, profiles, LandStore). Game calls: onJoin / onLeave / handle / step.
 import {
   COMBAT_C2S_TYPES, ISLANDS_C2S_TYPES, QUEST_C2S_TYPES, islandNear, playerLevel, rollLoot, saltbornLayout, normalizeWeapons, makeRng,
-  islandById, ISLANDS, islandLayout, caveSnakes, wraithSpawnPlan, wraithVariant, hushwaterSpawnPlan, primateSpawnPlan, wolfSpawnPlan, scaleEnemyDamage, KILLER_CROC_DOWN_FLAG, type ClientMessage, type ServerMessage,
+  islandById, ISLANDS, islandLayout, caveSnakes, wraithSpawnPlan, wraithVariant, tigerSpawnPlan, hushwaterSpawnPlan, primateSpawnPlan, wolfSpawnPlan, scaleEnemyDamage, KILLER_CROC_DOWN_FLAG, type ClientMessage, type ServerMessage,
   npcPlaceAt, tradeOfNpc, CASTAWAY_DIALOGUE, CASTAWAY_NPCS, castawayOf, castawayPosition, SALTBORN_DIALOGUE, SALTBORN_NPCS, SALTBORN_QUESTS, npcPosition, VOYAGE, VOYAGE_CHAIN, VOYAGE_DIALOGUES, VOYAGE_NPCS, VOYAGE_QUESTS, VOYAGE_ZONE,
   anchoragePos, activeChampionStep, countPrize, championSpot, voyageNpcPosition, stepByChampion, castCheck, rollCatch, spotById, VOYAGE_BAIT, bindOf, bindPointById, bindIslandAt, withBind, restPointById, voyageDay, withRest, withReadyDay, timerDue, VOYAGE_QUEST, VOYAGE_HULL_READY_FLAG, canPassStormWall, barrierPush, diveGateReason, stormWall, stormWallPush, STORM_WALL_NOTICE,
 } from '@ahoy/shared';
@@ -91,6 +91,7 @@ export class IslandMod {
     this.armHushwater();
     this.armPrimates();
     this.armWolves();
+    this.armTigers();
   }
 
   /** Whisper Steps' ghosts: roamers across the island and guards on the summit plaza (plan + numbers: shared wraith-spawns.ts / WRAITH_TUNING). */
@@ -136,6 +137,11 @@ export class IslandMod {
       }
       this.combat.spawn({ id: w.id, archetype: w.archetype, x, z, heading: w.heading, respawnSec: w.respawnSec, radius: w.leash, variant: { wander: w.wander } });
     }
+  }
+
+  /** The island tigers (plan + numbers: shared tiger-spawns.ts / TIGER_TUNING): they stalk, bite and spring, are easy to kill and drop tiger fangs that sell well. */
+  private armTigers(): void {
+    for (const t of tigerSpawnPlan()) this.combat.spawn({ id: t.id, archetype: 'tiger', x: t.x, z: t.z, heading: t.heading, respawnSec: t.respawnSec, radius: t.leash, variant: { wander: t.wander } });
   }
 
   /** Combat wildlife (separate from the decorative fauna): snakes in the caves, a boar defends each island's high ground. */

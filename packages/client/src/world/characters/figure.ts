@@ -173,6 +173,8 @@ export class CharacterFigure implements Character {
   /** One-shot combat clip: the pose to resume afterwards, elapsed/duration, and whether it freezes at HOLD_U. */
   private shot: { pose: Pose; base: Pose; t: number; dur: number; hold: boolean } | null = null;
   private carry: CombatProp | null = null;
+  /** The ready stance of a drawn gun that the figure raises by itself when standing still (see gunReady); an explicit play() clears it. */
+  private autoAim = false;
   /** Something the NPC holds while standing or walking (cane, staff, mug, clasped hands); not a weapon, never in WEAPON_PROPS. */
   private held: HeldKind | null = null;
   private drawn = false;
@@ -309,6 +311,7 @@ export class CharacterFigure implements Character {
     const dur = Math.max(0.05, Number.isFinite(durationSec) ? durationSec : 0.5);
     const base = this.shot ? this.shot.base : this.pose;
     if (pose === 'slash') this.ctx.combo = (this.ctx.combo ?? 0) + 1;
+    this.autoAim = false;
     this.shot = { pose, base, t: 0, dur, hold };
     // Restart even if the same clip is already showing; blend quickly so the telegraph reads.
     this.switchTo(pose, SHOT_BLEND_SEC, true);
@@ -323,6 +326,13 @@ export class CharacterFigure implements Character {
 
   playing(): Pose | null { return this.shot ? this.shot.pose : null; }
 
+  /** A drawn gun, nothing else going on and the figure standing still: the weapon is held up ready (rifle: shouldered, breathing) instead of hanging low. */
+  private gunReady(far: boolean): boolean {
+    return !far && (this.carry === 'rifle' || this.carry === 'pistol') && this.drawn && !!(this.ctx.mocapCombat ?? this.ctx.mocap) && (this.shot ? this.shot.base : this.pose) === 'idle' && (!this.loco || this.loco.speed < 0.35);
+  }
+  /** Raise the ready stance (a held 'aim' that runs on the clock); the pose blend eases into it. */
+  private raiseGun(): void { this.play('aim', 3600, true); this.autoAim = true; }
+
   update(dt: number, t: number): void {
     if (this.disposed) return;
     if (this.lod.hidden) return;
@@ -336,14 +346,22 @@ export class CharacterFigure implements Character {
     const cad = inPlaceGait ? this.profile.cadence : 1;
     c.rate = this.rate * cad;
     c.T = t * this.rate * cad + this.phase;
+    // The gun's ready stance comes and goes with the figure standing still and the weapon being out.
+    if (this.autoAim && !this.gunReady(far)) { this.autoAim = false; if (this.shot?.pose === 'aim') this.stopPlay(); }
+    else if (!this.shot && this.gunReady(far)) this.raiseGun();
     const shot = this.shot;
+    c.shotSec = shot ? shot.dur : undefined;
     this.idleFor = this.pose === 'idle' && !shot && (!this.loco || this.loco.speed < 0.35) ? this.idleFor + dt : 0;
     c.idleFor = this.idleFor;
     if (shot) {
       shot.t += dt;
       const hold = shot.hold ? HOLD_U[shot.pose] : undefined;
-      if (hold !== undefined && shot.t / shot.dur >= hold) c.T = hold * POSE_LOOP[shot.pose];
-      else if (shot.t >= shot.dur) { this.stopPlay(); c.T = t * this.rate * cad + this.phase; }
+      if (this.autoAim && shot.pose === 'aim') { shot.t = 0; c.T = t * this.rate * cad + this.phase; }   // the ready stance breathes on the clock
+      else if (hold !== undefined && shot.t / shot.dur >= hold) c.T = hold * POSE_LOOP[shot.pose];
+      else if (shot.t >= shot.dur) {
+        // A shot or draw that ends with the gun still out and the figure still goes straight back to the ready stance (no dip to the low carry between).
+        if (this.gunReady(far)) { this.raiseGun(); c.T = t * this.rate * cad + this.phase; } else { this.stopPlay(); c.T = t * this.rate * cad + this.phase; }
+      }
       else c.T = (shot.t / shot.dur) * POSE_LOOP[shot.pose];
     }
     const loco = this.loco && !shot && !far && (this.pose === 'walk' || this.pose === 'run' || this.pose === 'idle') ? this.loco : null;

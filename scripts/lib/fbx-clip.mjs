@@ -6,6 +6,9 @@ import fs from 'node:fs';
 import * as THREE from 'three';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 
+// The with-skin exports also carry a mesh and its embedded textures; the bakers only read the skeleton and the clip, and there is no DOM here to decode images: skip them.
+THREE.TextureLoader.prototype.load = function () { return new THREE.Texture(); };
+
 export class FbxClip {
   constructor(file) {
     const b = fs.readFileSync(file);

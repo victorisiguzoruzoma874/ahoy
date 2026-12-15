@@ -48,6 +48,37 @@ describe('CombatClient', () => {
   });
 });
 
+describe('CombatClient guns', () => {
+  const gunClient = () => {
+    const sent: CombatIntent[] = []; const ch = createCharacter({ look: 3, role: 'crew', owner: 'player', quality: 'low', mocap: true } as never);
+    const c = new CombatClient({ quality: 'low', localId: 'me', send: (i: CombatIntent) => sent.push(i), local: () => ch, walker: () => ({ x: 0, z: 0, facing: 0.5 }), aim: () => 0.9, active: () => true, tiers: () => ({}), found: () => ['old_rifle'], equipped: () => 'old_rifle' } as never);
+    return { c, sent, ch };
+  };
+  it('a rifle shot plays the shot clip, fires the muzzle hook and kicks the camera; a sword swing does not', () => {
+    const { c, sent, ch } = gunClient(); const shots: string[] = []; c.onShot = (_ch, w) => shots.push(w.id);
+    c.controller.switchTo('old_rifle'); c.controller.sync();
+    c.controller.attackDown(); c.controller.attackUp();
+    expect(sent.at(-1)).toMatchObject({ t: 'combat_attack', weapon: 'old_rifle' });
+    expect(ch.playing()).toBe('shoot'); expect(shots).toEqual(['old_rifle']); expect(c.shake).toBeGreaterThan(0.3);
+    c.dispose(); ch.dispose();
+  });
+  it('a remote player\'s validated shot fires the hook too', () => {
+    const { c, ch } = gunClient(); const remote = createCharacter({ look: 4, role: 'crew', owner: 'player', quality: 'low', mocap: true } as never);
+    (c as unknown as { remoteChar: (id: string) => unknown }).remoteChar = () => remote;
+    const shots: string[] = []; c.onShot = (_ch, w) => shots.push(w.id);
+    c.onEvents([{ t: 'combat_swing', playerId: 'other', weapon: 'old_rifle', comboIndex: 0 } as never]);
+    expect(shots).toEqual(['old_rifle']); expect(remote.playing()).toBe('shoot');
+    c.dispose(); ch.dispose(); remote.dispose?.();
+  });
+  it('asks the body to face the aim only while a gun is out', () => {
+    const { c, ch } = gunClient();
+    expect(c.aimFacing()).toBeNull();                                  // sheathed
+    c.controller.switchTo('old_rifle'); c.controller.attackDown(); c.controller.attackUp();
+    expect(c.aimFacing()).toBeCloseTo(0.9);
+    c.dispose(); ch.dispose();
+  });
+});
+
 describe('hudItems', () => {
   const project = (x: number, y: number, z: number) => ({ x: 100 + x * 10, y: 300 - y * 10, visible: z < 50 });
   it('bars for hurt/engaged enemies only; floating text fades; offscreen is skipped', () => {

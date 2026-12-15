@@ -32,6 +32,8 @@ export interface CombatClientOpts {
   onDenied?(reason: string): void;
 }
 
+/** Seconds the figure keeps its weapon after combat stops being possible (see update). */
+const CARRY_GRACE_SEC = 2.5;
 export class CombatClient {
   readonly enemies: EnemyViews;
   readonly controller: CombatController;
@@ -41,6 +43,8 @@ export class CombatClient {
   remoteChar: ((playerId: string) => Character | null) | null = null;
   /** A melee attack clip just started on a figure (the local player's predicted swing, or a remote player's swing): the slash trail hooks in here. */
   onAttackClip?: (ch: Character, w: WeaponDef, comboIndex: number, clip: { pose: string; sec: number }) => void;
+  /** A gun shot leaves a figure's gun now (the local player's press, or a validated remote shot): the muzzle flash hooks here. */
+  onShot?: (ch: Character, w: WeaponDef) => void;
   /** Remote fighters with a weapon out: seconds until it goes back in the sheath. */
   private remoteDrawn = new Map<string, number>();
   /** Mirror of the combo chain, for the slash colour only (the controller keeps the authoritative one privately). */
@@ -63,6 +67,11 @@ export class CombatClient {
         const l = o.local(); l?.play(c.pose, c.sec, c.hold);
         const w = this.controller.weapon ? weaponDef(this.controller.weapon) : null;
         if (l && w && this.onAttackClip && w.kind === 'melee') this.onAttackClip(l, w, this.nextChain(w), c);
+        if (l && w && w.kind === 'ranged') {
+          this.onShot?.(l, w);
+          // The shot's punch reaches the camera: the long gun kicks harder than the pistol.
+          this.fx.shake = Math.max(this.fx.shake, w.family === 'rifle' ? 0.34 : 0.2);
+        }
       },
       stopClip: () => o.local()?.stopPlay(),
       setStance: (s) => { const l = o.local(); if (!l) return; if (s) l.play(s, 3600, true); else l.stopPlay(); },
@@ -97,6 +106,7 @@ export class CombatClient {
     const clip = attackClip(def, ev.comboIndex);
     ch.play(clip.pose, clip.sec, clip.hold);
     this.onAttackClip?.(ch, def, ev.comboIndex, clip);
+    if (def.kind === 'ranged') this.onShot?.(ch, def);
     this.remoteDrawn.set(ev.playerId, SHEATHE_AFTER_SEC);
   }
   /** Put remote fighters' weapons away a few seconds after their last swing. */
@@ -106,14 +116,29 @@ export class CombatClient {
       this.remoteDrawn.delete(id); this.remoteChar?.(id)?.setDrawn(false);
     }
   }
+  /**
+   * World angle (0 = +Z, positive toward +X) the local body should face while a gun is out, so the muzzle points where the shot goes; null when no
+   * gun is out. The figure only follows it while standing still (a walking body keeps turning with its movement).
+   */
+  aimFacing(): number | null {
+    const id = this.controller.weapon, def = id ? weaponDef(id) : null;
+    if (!def || def.kind !== 'ranged' || !this.controller.drawn || !this.o.active()) return null;
+    return this.o.aim?.() ?? null;
+  }
   /** Screen shake amount 0..1 for the camera owner to apply. */
   get shake(): number { return this.fx.shake; }
+  private carryGrace = 0;
   update(dt: number, t: number, project?: Project): void {
     this.chain.clock += dt;
     this.controller.sync();
     // The figure can appear (or be rebuilt) after the weapon was chosen: keep its carried weapon in step every frame.
     const l = this.o.local(), wid = this.controller.weapon;
-    if (l) { const def = wid ? weaponDef(wid) : null; l.setCarry(def && this.o.active() ? propOf(def) : null); }
+    if (l) {
+      // The weapon is dropped from the figure only when fighting has been impossible for CARRY_GRACE_SEC: a momentary 'not active' (hit overlay, a prompt, a state change mid-fight) must not
+      // make the sword vanish from the hand while the swing clip is still playing.
+      if (this.o.active()) this.carryGrace = CARRY_GRACE_SEC; else this.carryGrace = Math.max(0, this.carryGrace - dt);
+      const def = wid ? weaponDef(wid) : null; l.setCarry(def && (this.o.active() || this.carryGrace > 0 || !!l.playing?.()) ? propOf(def) : null);
+    }
     const scaled = dt * timeScale(this.fx);
     this.controller.step(dt);
     this.enemies.update(scaled, t);

@@ -3,7 +3,7 @@
 // stepSwimmers) is the only place that touches swimmers/LandStore. Runs from the same tick as stepSwimmers, after it.
 // Nothing here is persisted except what the host writes back (equipped weapon, spent ammo).
 import {
-  ENEMIES, WEAPONS, scaleEnemyDamage, weaponDef, FISTS_ID, applyStatus, bearing, inEnemyAttack, inMeleeArc, makeRng, newDefender, newEnemyAi, newWeaponState,
+  ENEMIES, WEAPONS, scaleEnemyDamage, weaponDef, FISTS_ID, applyStatus, bearing, inEnemyAttack, makeRng, newDefender, newEnemyAi, newWeaponState,
   parryStagger, resolveHit, setGuard, weaponTiming, stepDefender, stepEnemy, stepWeapon, tryAttack, tryGuard, tryReload, weaponHit,
   type CombatEvent, type CombatIntent, type CombatResult, type Defender, type DenyReason, type EnemyAi, type EnemyDef, type EnemyView, type HitInput,
   type Rng, type StatusEvent, type WeaponDef, type WeaponState,
@@ -24,6 +24,9 @@ export const COMBAT_SERVER = {
   /** Ranged-enemy tolerance: target radius for shots. */
   hitRadius: 0.45,
   riposteSec: 1.5,
+  /** Melee contact. The blade lands at the cut of the animation, up to ~0.4 s after the press, while the target keeps moving: so the reach gets this much slack (m),
+   *  the cone widens by the angle the target's body subtends, and if nothing at all is struck the nearest enemy within reach inside `meleeAssistArc` (rad, half-angle) of the aim still takes the blow. */
+  meleeReachSlack: 0.45, meleeAssistArc: 0.9,
   /** Cap intents per player per second to bound abuse. */
   maxIntentsPerSec: 12,
 } as const;
@@ -231,13 +234,32 @@ export class CombatSystem {
     if (r.knockback > 0 && !r.blocked && e.self.hp > 0) { const a = bearing(hit.from, e.ai.pos); e.ai.pos.x += Math.sin(a) * Math.min(r.knockback, 4); e.ai.pos.z += Math.cos(a) * Math.min(r.knockback, 4); }
     if (e.ai.state === 'idle' || e.ai.state === 'investigate') { e.ai.lastKnown = { x: hit.from.x, z: hit.from.z }; e.ai.state = 'alert'; e.ai.timer = 0; }
   }
+  /** Does a swing from `from` along `aim` reach a body of `radius` at `at`? Reach has slack for movement during the wind-up; the cone counts the body's own width. */
+  private swingReaches(w: WeaponDef, from: Vec2, aim: number, at: Vec2, radius: number): boolean {
+    const d = Math.hypot(at.x - from.x, at.z - from.z);
+    if (d > w.reach + radius + COMBAT_SERVER.meleeReachSlack) return false;
+    const off = Math.abs(wrap(bearing(from, at) - aim));
+    return off <= w.arc / 2 + Math.atan2(radius, Math.max(d, 0.5));
+  }
   private meleeStrike(id: string, p: PlayerCombat, from: Vec2, aim: number, hit: HitInput): void {
+    let struck = false;
     for (const e of this.enemies.values()) {
       if (e.self.hp <= 0) continue;
-      if (!inMeleeArc(p.weapon, from, aim, e.ai.pos, e.def.bodyRadius ?? 0.4) || this.host.occluded(from, e.ai.pos)) continue;
-      this.hitEnemy(id, e, hit, p.weapon);
+      if (!this.swingReaches(p.weapon, from, aim, e.ai.pos, e.def.bodyRadius ?? 0.4) || this.host.occluded(from, e.ai.pos)) continue;
+      this.hitEnemy(id, e, hit, p.weapon); struck = true;
     }
-    for (const b of this.bosses()) if (inMeleeArc(p.weapon, from, aim, b.pos, b.t.radius?.() ?? 0.4) && !this.host.occluded(from, b.pos)) b.t.hit(id, hit.damage);
+    for (const b of this.bosses()) if (this.swingReaches(p.weapon, from, aim, b.pos, b.t.radius?.() ?? 0.4) && !this.host.occluded(from, b.pos)) { b.t.hit(id, hit.damage); struck = true; }
+    if (struck) return;
+    // Nothing in the cone: a target that is in reach but slipped sideways during the swing still takes it (the nearest one).
+    let best: Enemy | null = null, bestD = Infinity;
+    for (const e of this.enemies.values()) {
+      if (e.self.hp <= 0) continue;
+      const r = e.def.bodyRadius ?? 0.4, d = Math.hypot(e.ai.pos.x - from.x, e.ai.pos.z - from.z);
+      if (d > p.weapon.reach + r + COMBAT_SERVER.meleeReachSlack || d >= bestD) continue;
+      if (Math.abs(wrap(bearing(from, e.ai.pos) - aim)) > COMBAT_SERVER.meleeAssistArc || this.host.occluded(from, e.ai.pos)) continue;
+      best = e; bestD = d;
+    }
+    if (best) this.hitEnemy(id, best, hit, p.weapon);
   }
   /** Hitscan: nearest un-occluded enemy inside the spread cone, within range. */
   private shoot(id: string, p: PlayerCombat, from: Vec2, aim: number, hit: HitInput): void {

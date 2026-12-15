@@ -49,7 +49,7 @@ describe('ship characters from the world models', () => {
     expect(Math.abs(poseStandIn('defeated', h).pitch)).toBeCloseTo(Math.PI / 2);
   });
   it('is the code-built figure where models cannot load', () => {
-    const c = createCrewCharacter({ look: 0, role: 'captain', owner: 'saltborn', quality: 'low' });
+    const c = createCrewCharacter({ look: 0, role: 'captain', owner: 'npc', quality: 'low' });   // an NPC captain (the player's captain is the Axe Captain)
     expect(c).toBeInstanceOf(CharacterFigure);
     c.dispose();
   });

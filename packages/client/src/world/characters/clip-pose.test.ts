@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { IMPACT_U } from '@ahoy/shared';
 import { CLIPS, CLIP_STRIDE, type ClipId } from './clip-data';
 import { applyClip, oneShotTime, sampleClip } from './clip-pose';
-import { POSES, POSE_LOOP, PoseState, type PoseCtx } from './poses';
+import { POSES, POSE_LOOP, PoseState, SLASH_COMBO, type PoseCtx } from './poses';
 import { BUILD_DIMS, Y } from './rig';
 
 const IDS = Object.keys(CLIPS) as ClipId[];
@@ -101,7 +101,7 @@ describe('clip poses (players)', () => {
     const out = at('slash', 0.4, { combo: 0 }), inn = at('slash', 0.4, { combo: 1 });
     expect(out.propR).toBe('cutlass');
     expect(out.propDir.distanceTo(inn.propDir)).toBeGreaterThan(0.3);
-    expect(at('slash', 0.4, { combo: 4 }).propDir.distanceTo(out.propDir)).toBeLessThan(1e-9);   // the chain wraps after four
+    expect(at('slash', 0.4, { combo: SLASH_COMBO.length }).propDir.distanceTo(out.propDir)).toBeLessThan(1e-9);   // the chain wraps after its last cut
     for (const combo of [2, 3]) expect(at('slash', 0.4, { combo }).propDir.distanceTo(out.propDir), `combo ${combo}`).toBeGreaterThan(0.05);   // great slash and slam are their own cuts
     expect(out.propDir.z).toBeGreaterThan(0.5);      // the outward cut meets the target with the blade pointing forward
   });
@@ -119,7 +119,7 @@ describe('clip poses (players)', () => {
   it('applyClip leaves hands within reach of the shoulders', () => {
     for (const id of IDS) for (let i = 0; i < 20; i++) {
       const P = new PoseState(); applyClip(P, BUILD_DIMS[1]!, id, (i / 20) * CLIPS[id].duration);
-      for (const [a] of P.arms) { expect(a.ik).toBe(true); expect(a.target.length()).toBeLessThan(3); }
+      for (const [a] of P.arms) { expect(a.ik).toBe(true); expect(a.target.length()).toBeLessThan(id === 'axeLeap' ? 5 : 3); }   // the leap attack clears the ground by about 1.5 m: its hands ride that high above the root
     }
   });
 });

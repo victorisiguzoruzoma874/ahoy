@@ -43,9 +43,9 @@ const BUILD_SHAPES: BuildShape[] = [
 
 /**
  * SVG markup for one portrait. `detail` 'small' drops fine lines and thickens outlines for 24–40 px use.
- * `look === null` draws a neutral silhouette (unknown look).
+ * `look === null` draws a neutral silhouette (unknown look). `hero`: the player's own captain, always the Axe Captain.
  */
-export function portraitSvg(look: number | null, owner: PortraitOwner, detail: 'small' | 'large' = 'large'): string {
+export function portraitSvg(look: number | null, owner: PortraitOwner, detail: 'small' | 'large' = 'large', hero = false): string {
   const pal = outfitPalette(owner) ?? outfitPalette('npc');
   const small = detail === 'small';
   const sw = small ? 2.2 : 1.4; // outline width (before the 1.13 zoom)
@@ -62,7 +62,7 @@ export function portraitSvg(look: number | null, owner: PortraitOwner, detail: '
     `<g clip-path="url(#c)">`,
   );
 
-  if (look === null) {
+  if (look === null && !hero) {
     const sil = shade(pal.primary, -0.35);
     parts.push(
       `<path d="M14 104 C14 82 30 73 50 73 C70 73 86 82 86 104 Z" fill="${sil}" ${o}/>`,
@@ -73,7 +73,7 @@ export function portraitSvg(look: number | null, owner: PortraitOwner, detail: '
   } else {
     // Figure is drawn in a 100-unit space and zoomed in so the face fills the medallion.
     parts.push(`<g transform="translate(50 44) scale(1.13) translate(-50 -50)">`);
-    drawFigure(parts, decodeAppearance(look), pal, o, small);
+    if (hero) drawAxeCaptain(parts, o, small); else drawFigure(parts, decodeAppearance(look!), pal, o, small);
     parts.push(`</g></g>`);
   }
 
@@ -84,6 +84,32 @@ export function portraitSvg(look: number | null, owner: PortraitOwner, detail: '
     `<circle cx="50" cy="50" r="${small ? 43 : 43.6}" fill="none" stroke="${INK}" stroke-opacity="0.45" stroke-width="1"/>`,
   );
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="100" height="100">${parts.join('')}</svg>`;
+}
+
+/** The Axe Captain's bust: a broad, scarred brute with a heavy moustache and a gold hoop, his battle axe over the shoulder. */
+function drawAxeCaptain(p: string[], o: string, small: boolean): void {
+  const skin = '#a8774f', skinDk = shade(skin, -0.22), hair = '#22181a';
+  p.push(
+    // the axe: handle behind him, head over the right shoulder
+    `<path d="M80 104 L66 52" stroke="#4a2d1b" stroke-width="4" stroke-linecap="round" ${o}/>`,
+    `<path d="M60 46 C69 36 80 38 83 47 C80 57 69 60 63 56 C66 52 65 49 60 46 Z" fill="#8f98a3" ${o}/>`,
+    `<path d="M62 46 C70 40 77 41 80 46" fill="none" stroke="#d6dde4" stroke-width="1.4" stroke-linecap="round"/>`,
+    // shoulders, a dark leather harness
+    `<path d="M10 106 C10 86 30 76 50 76 C70 76 90 86 90 106 Z" fill="#3a2f2c" ${o}/>`,
+    `<path d="M34 78 L46 106 M66 78 L54 106" stroke="#6b4a30" stroke-width="3.2" stroke-linecap="round"/>`,
+    // neck and head
+    `<path d="M41 66 L41 78 Q50 84 59 78 L59 66 Z" fill="${skinDk}" ${o}/>`,
+    `<ellipse cx="50" cy="48" rx="17" ry="19.5" fill="${skin}" ${o}/>`,
+    `<path d="M33.5 44 C33 28 43 24 50 24 C58 24 67 28 66.5 44 C63 36 57 33 50 33 C43 33 37 36 33.5 44 Z" fill="${hair}"/>`,
+    // brow, eyes, scar
+    `<path d="M38 43.5 L46 45 M62 43.5 L54 45" stroke="${hair}" stroke-width="2.4" stroke-linecap="round"/>`,
+    `<circle cx="42.4" cy="48.2" r="1.6" fill="#1a1412"/><circle cx="57.6" cy="48.2" r="1.6" fill="#1a1412"/>`,
+    `<path d="M55 38 L60 55" stroke="#7d4a3a" stroke-width="1.3" stroke-linecap="round"/>`,
+    // heavy moustache and gold hoop earring
+    `<path d="M39 58 C43 54.4 47.5 56 50 58 C52.5 56 57 54.4 61 58 C58 62.4 53 61 50 59.8 C47 61 42 62.4 39 58 Z" fill="${hair}"/>`,
+    `<circle cx="32.6" cy="53" r="2.6" fill="none" stroke="#d4a72c" stroke-width="1.2"/>`,
+  );
+  void small;
 }
 
 function drawFigure(p: string[], a: Appearance, pal: { primary: string; secondary: string; trim: string }, o: string, small: boolean): void {
@@ -278,11 +304,11 @@ const cache = new Map<string, string>();
 const CACHE_MAX = 800;
 
 /** Data URL for a portrait; cached by look + owner + size. */
-export function portraitUrl(look: number | null, owner: PortraitOwner, size: number): string {
-  const key = `${look ?? 'x'}|${owner}|${size}`;
+export function portraitUrl(look: number | null, owner: PortraitOwner, size: number, hero = false): string {
+  const key = `${hero ? 'h' : ''}${look ?? 'x'}|${owner}|${size}`;
   let url = cache.get(key);
   if (url === undefined) {
-    url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(portraitSvg(look, owner, size <= 44 ? 'small' : 'large'))}`;
+    url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(portraitSvg(look, owner, size <= 44 ? 'small' : 'large', hero))}`;
     if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
     cache.set(key, url);
   }
@@ -290,7 +316,7 @@ export function portraitUrl(look: number | null, owner: PortraitOwner, size: num
 }
 
 /** A portrait <img>. Use setPortrait() to change it later (only touches `src` when the key changed). */
-export function portrait(look: number | null, owner: PortraitOwner, size: number, cls = ''): HTMLImageElement {
+export function portrait(look: number | null, owner: PortraitOwner, size: number, cls = '', hero = false): HTMLImageElement {
   const img = document.createElement('img');
   img.className = `portrait ${cls}`.trim();
   img.alt = '';
@@ -298,13 +324,13 @@ export function portrait(look: number | null, owner: PortraitOwner, size: number
   img.decoding = 'async';
   img.width = size;
   img.height = size;
-  setPortrait(img, look, owner, size);
+  setPortrait(img, look, owner, size, hero);
   return img;
 }
 
-export function setPortrait(img: HTMLImageElement, look: number | null, owner: PortraitOwner, size: number): void {
-  const key = `${look ?? 'x'}|${owner}|${size}`;
+export function setPortrait(img: HTMLImageElement, look: number | null, owner: PortraitOwner, size: number, hero = false): void {
+  const key = `${hero ? 'h' : ''}${look ?? 'x'}|${owner}|${size}`;
   if (img.dataset.pk === key) return;
   img.dataset.pk = key;
-  img.src = portraitUrl(look, owner, size);
+  img.src = portraitUrl(look, owner, size, hero);
 }

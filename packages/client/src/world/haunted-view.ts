@@ -11,6 +11,7 @@ import type { IslandExtra, IslandExtraCtx } from './island-extras';
 import { hashStr } from './mesher';
 import { glowTexture } from './settlements';
 import { buildDeadWood, type DeadWood } from './haunted-trees';
+import { buildDeadSilhouettes, type Silhouettes } from './tree-silhouette';
 import { HAUNTED_ISLAND } from './ruined-landing';
 import { buildSpirits } from './haunted-spirits';
 import { buildWraiths } from './haunted-wraiths';
@@ -232,6 +233,8 @@ export function buildHauntedView(def: IslandDef, quality: Quality): IslandExtra 
 
   const stats: HauntedStats = { deadTrees: wood.instances, mist: mist.length, wisps: wispData.length, perched: nPerched, circling: circ.length, rags: rags.length, lantern: !!lantern };
   let visibleNow = true;
+  // Seen from afar the dead wood is drawn as one tiny bare-branch stand-in per tree (tree-silhouette.ts): same spots, heights and lean.
+  let deadSil: Silhouettes | null = null, woodFar = false;
 
   const view: HauntedView = {
     name: 'haunted', group, stats, deadWood: wood, mistSprites: mist.map(m => m.s), wisps, wraiths,
@@ -239,7 +242,22 @@ export function buildHauntedView(def: IslandDef, quality: Quality): IslandExtra 
       const night = nightOf(c.daylight);
       // Beyond the island's surroundings only the dead wood stays drawn.
       const show = c.close;
-      if (show !== visibleNow) { visibleNow = show; for (const ch of group.children) if (ch !== wood.group) ch.visible = show; }
+      const dist = Math.hypot(c.cam.x - def.x, c.cam.z - def.z) - def.radius * 1.15, wantFar = woodFar ? dist > 610 : dist > 690;
+      if (wantFar !== woodFar) {
+        woodFar = wantFar;
+        if (wantFar && !deadSil) {
+          const layout = islandLayout(def).trees, m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ'), p = new THREE.Vector3(), sc = new THREE.Vector3();
+          deadSil = buildDeadSilhouettes(layout, t => {
+            const yaw = hashStr(`${t.x.toFixed(2)},${t.z.toFixed(2)}`, 1) * Math.PI * 2, g = t.w ?? 1;
+            q.setFromEuler(e.set(0, yaw, 0)); p.set(t.x - def.x, t.y - 0.1, t.z - def.z); sc.set(t.h * g, t.h, t.h * g);
+            return m4.clone().compose(p, q, sc);
+          });
+          group.add(deadSil.group);
+        }
+        wood.group.visible = !woodFar;
+        if (deadSil) deadSil.group.visible = woodFar;
+      }
+      if (show !== visibleNow) { visibleNow = show; for (const ch of group.children) if (ch !== wood.group && ch !== deadSil?.group) ch.visible = show; }
       if (!show) return;
       const t = c.t;
       spirits.update(t, night, c.cam, def.x, def.z, c.rain);

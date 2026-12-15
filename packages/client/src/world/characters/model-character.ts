@@ -11,6 +11,7 @@ import * as THREE from 'three';
 import type { CharacterRole, FactionId } from '@ahoy/shared';
 import { createFolk, type FolkAct, type FolkFigure } from '../folk';
 import { canLoadWorldModels, loadWorldModel, worldModelReady, type WorldModelId } from '../model-library';
+import { AxeCaptain } from './axe-captain';
 import { createCharacter, type Character, type CharacterOptions, type CombatProp, type Pose } from './index';
 
 /** Each faction's captain (and the sea's own NPC captains and merchants). */
@@ -158,6 +159,6 @@ class ModelCharacter implements Character {
  */
 export function createCrewCharacter(opts: CharacterOptions, model?: WorldModelId): Character {
   const inner = createCharacter(opts);
-  if (!canLoadWorldModels()) return inner;
+  if (inner instanceof AxeCaptain || !canLoadWorldModels()) return inner;   // the Axe Captain is a finished model of his own
   return new ModelCharacter(inner, model ?? crewModel(opts.role, opts.owner, opts.look));
 }

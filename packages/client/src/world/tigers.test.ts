@@ -85,11 +85,11 @@ describe('the tiger model files', () => {
 });
 
 describe('registration', () => {
-  it('every island but Whisper Steps gets a tiger layer; the haunted island none', () => {
+  it('no island gets the decorative tiger layer any more: tigers are server enemies now (shared tiger-spawns.ts, drawn by TigerFigure)', () => {
     for (const d of ISLANDS) {
       const ex = buildIslandExtras(d, 'low');
       const t = ex.find(e => e.name === 'tigers');
-      if (d.id === HAUNTED_ISLAND) expect(t, d.id).toBeUndefined(); else expect(t, d.id).toBeDefined();
+      expect(t, d.id).toBeUndefined();
       for (const e of ex) e.dispose();
     }
   });

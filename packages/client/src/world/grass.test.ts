@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { ISLANDS, creaturesNear, groundY, islandLayout, shoreRadius } from '@ahoy/shared';
 import { buildTerrain, emptyMasks, gridHeight, terrainColor, TERRAIN_STEP, type TerrainGrid } from './islands';
-import { GRASS_CELL, GRASS_QUALITY, clumpGeometry, grassClumps, grassShare } from './grass';
+import { GRASS_CELL, GRASS_QUALITY, clumpGeometry, grassClumpRows, grassClumps, grassShare, type GrassClump } from './grass';
 import { litterPlan } from './litter';
 
 const def = ISLANDS.find(d => d.id === 'saltborn_cay')!;
@@ -141,5 +141,17 @@ describe('sea life', () => {
       }
     }
     expect(n).toBeGreaterThan(100);
+  });
+
+  it('generates a cell in row slices with exactly the clumps of generating it whole (so it can be spread over frames)', () => {
+    const x0 = Math.floor(def.x / GRASS_CELL) * GRASS_CELL, z0 = Math.floor(def.z / GRASS_CELL) * GRASS_CELL, q = GRASS_QUALITY.high;
+    const whole = grassClumps(def, grid, x0, z0, q, none);
+    const sliced: GrassClump[] = [];
+    const n = Math.floor(GRASS_CELL / q.spacing);
+    for (let r = 0; r < n; r += 6) grassClumpRows(def, grid, x0, z0, q, none, r, r + 6, sliced);
+    sliced.sort((a, b) => a.rank - b.rank);
+    expect(sliced.length).toBe(whole.length);
+    expect(whole.length).toBeGreaterThan(0);
+    expect(sliced).toEqual(whole);
   });
 });

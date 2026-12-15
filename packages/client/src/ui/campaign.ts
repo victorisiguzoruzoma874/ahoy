@@ -81,7 +81,7 @@ export class CampaignUI {
   private face(who: CastId, size: number): HTMLElement {
     if (who === 'captain') {
       const p = this.store.profile;
-      const img = portrait(p?.look ?? null, p?.faction ?? 'npc', size, 'cmp-face');
+      const img = portrait(p?.look ?? null, p?.faction ?? 'npc', size, 'cmp-face', true);
       img.alt = 'You, the Captain';
       return img;
     }

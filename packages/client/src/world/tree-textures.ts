@@ -4,6 +4,7 @@
 // The leaves material alpha-tests them. In Node (tests, the server) there is no canvas and these return null.
 import * as THREE from 'three';
 import type { TreeKind } from '@ahoy/shared';
+import { ANISOTROPY } from './quality';
 
 const cache = new Map<string, THREE.Texture | null>();
 const SIZE = 256;
@@ -81,7 +82,7 @@ export function leafTexture(kind: TreeKind): THREE.Texture | null {
   else if (kind === 'bush') sprig(ctx, 91, 13, [34, 58], 0.5, true);
   else sprig(ctx, 63, 9, [52, 84], 0.46, false);
   const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = ANISOTROPY; tex.generateMipmaps = true; tex.minFilter = THREE.LinearMipmapLinearFilter;
   cache.set(kind, tex);
   return tex;
 }

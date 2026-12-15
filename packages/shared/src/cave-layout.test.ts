@@ -44,14 +44,20 @@ describe('spacious interiors with parts to follow', () => {
     for (const c of caves) {
       const has = (k: string): boolean => c.zones.includes(k as never);
       expect(has('hall'), `${c.id} hall`).toBe(true);
-      expect(has('squeeze'), `${c.id} squeeze`).toBe(true);
+      // Boss caves (the ones with an arena) are ONE wide way down to the arena: no squeeze, side alcove, loop or gallery to get lost in.
+      const boss = !!c.arena;
+      if (!boss) expect(has('squeeze'), `${c.id} squeeze`).toBe(true);
       const lair = c.template === 'sanctum';   // The Hollow Altar is a dry, dead place: no pool, crystal grotto, loop or gallery
       if (!lair) expect(has('grotto'), `${c.id} grotto`).toBe(true);
       if (!lair) expect(has('pool') || has('falls'), `${c.id} pool`).toBe(true);
       const deg = c.nodes.map(() => 0); for (const [a, b] of c.edges) { deg[a]!++; deg[b]!++; }
-      expect(c.nodes.filter((_, i) => deg[i] === 1 && !c.main.includes(i)).length, `${c.id} dead-end alcoves`).toBeGreaterThanOrEqual(1);
-      if (!lair) expect(c.edges.length, `${c.id} has a loop`).toBeGreaterThanOrEqual(c.nodes.length);
-      if (c.template !== 'crevice' && !lair) expect(Math.max(...c.nodes.map(n => n.y ?? 0)), `${c.id} gallery`).toBeGreaterThanOrEqual(3.5);
+      if (!boss) expect(c.nodes.filter((_, i) => deg[i] === 1 && !c.main.includes(i)).length, `${c.id} dead-end alcoves`).toBeGreaterThanOrEqual(1);
+      if (!boss) expect(c.edges.length, `${c.id} has a loop`).toBeGreaterThanOrEqual(c.nodes.length);
+      if (boss) {
+        expect(c.nodes.every((n, i) => c.main.some(m => c.nodes[m]!.x === n.x && c.nodes[m]!.z === n.z)), `${c.id} one route: every chamber is on the way down`).toBe(true);
+        expect(Math.min(...c.nodes.map(n => n.y ?? 0)), `${c.id} slopes down to the arena`).toBeLessThanOrEqual(-8);
+      }
+      if (c.template !== 'crevice' && !lair && !boss) expect(Math.max(...c.nodes.map(n => n.y ?? 0)), `${c.id} gallery`).toBeGreaterThanOrEqual(3.5);
     }
   });
   it('keep every route walkable: grades well under the slope limit along every passage', () => {
@@ -198,7 +204,7 @@ describe('solid features', () => {
       expect(c.trail.length, `${c.id} footprints`).toBeGreaterThan(60);
       for (const t of c.trail) { expect(caveDepth(c, t.x, t.z).d).toBeGreaterThan(0.5); expect(segDist(t.x, t.z, c.nodes[0]!.x, c.nodes[0]!.z, c.nodes[0]!.x, c.nodes[0]!.z)).toBeGreaterThan(-1); }
       expect(c.features.filter(f => f.kind === 'arrow').length, `${c.id} arrows`).toBeGreaterThanOrEqual(3);
-      expect(c.features.filter(f => f.kind === 'cairn').length, `${c.id} cairns`).toBeGreaterThanOrEqual(1);
+      if (!c.arena) expect(c.features.filter(f => f.kind === 'cairn').length, `${c.id} cairns`).toBeGreaterThanOrEqual(1);   // forks only: the boss caves have none
     }
   });
 });

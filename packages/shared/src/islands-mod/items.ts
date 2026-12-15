@@ -6,6 +6,7 @@ import type { CargoKind } from '../types.js';
 import type { ItemCategory, ItemId } from '../mod/contract.js';
 import { WEAPON_FAMILIES, weaponId } from '../mod/contract.js';
 import { VOYAGE } from '../voyage/config.js';
+import { FOUND_SWORDS } from '../combat/found-weapons.js';
 
 export type { ItemCategory } from '../mod/contract.js';
 
@@ -45,6 +46,15 @@ export const ITEMS: readonly ItemDef[] = [
   I({ id: 'herb_bundle', name: 'Herb Bundle', desc: 'Foraged medicinal herbs.', category: 'material', stack: 20, sell: 5 }),
   I({ id: 'crab_shell', name: 'Crab Shell', desc: 'Hard chitin plate from a shore crab.', category: 'creature_drop', stack: 20, sell: 6 }),
   I({ id: 'beast_hide', name: 'Beast Hide', desc: 'Tough hide from island beasts.', category: 'creature_drop', stack: 15, sell: 9 }),
+  // Trophy drops that pay for the big swords (sold to merchants who buy creature drops): the harder the beast, the better the trophy.
+  I({ id: 'croc_skin', name: 'Crocodile Skin', desc: 'A thick, scaled hide from a marsh crocodile.', category: 'creature_drop', stack: 10, sell: 60 }),
+  I({ id: 'killer_croc_hide', name: 'Killer Croc Hide', desc: 'Armour-grade hide from a cave-guard brute.', category: 'creature_drop', stack: 5, sell: 240 }),
+  I({ id: 'wolf_mane', name: 'Wolf Mane', desc: 'A thick grey ruff from a cove wolf.', category: 'creature_drop', stack: 10, sell: 70 }),
+  I({ id: 'alpha_wolf_mane', name: 'Alpha Wolf Mane', desc: 'The silvered mane of a pack alpha.', category: 'creature_drop', stack: 5, sell: 200 }),
+  I({ id: 'wolf_king_mane', name: 'Moonfang Mane', desc: 'The pale mane of the pack leader. Furriers pay dearly.', category: 'creature_drop', stack: 3, sell: 600 }),
+  I({ id: 'tiger_fang', name: 'Tiger Fang', desc: 'A long curved fang from an island tiger.', category: 'creature_drop', stack: 10, sell: 90 }),
+  I({ id: 'ghost_cloak', name: 'Ghost Cloak', desc: 'A shred of cold, shimmering shroud left by a restless ghost.', category: 'creature_drop', stack: 10, sell: 120 }),
+  I({ id: 'wraith_shroud', name: 'Altar Shroud', desc: 'A heavy shroud from a ghost of the Hollow Altar.', category: 'creature_drop', stack: 5, sell: 320 }),
   I({ id: 'viper_fang', name: 'Viper Fang', desc: 'Venom-bearing fang.', category: 'creature_drop', stack: 15, sell: 11 }),
   // Salvage and crafting
   I({ id: 'scrap_iron', name: 'Scrap Iron', desc: 'Salvaged ironwork.', category: 'material', stack: 40, sell: 5, cargoKind: 'materials' }),
@@ -62,6 +72,8 @@ export const ITEMS: readonly ItemDef[] = [
   // Found weapon: single tier, no recipes or merchants. Kept through death and sinking like the tiered weapons.
   I({ id: 'old_rusty_sword', name: 'Old Rusty Sword', desc: 'Pitted and flaking, but the edge still bites. A slow, honest swing.', category: 'weapon', stack: 1, sell: 0, persistent: true }),
   I({ id: 'old_rifle', name: 'Old Rifle', desc: 'A long flintlock, older than the wreck it came from. Slow to load, but it carries far. Uses pistol rounds.', category: 'weapon', stack: 1, sell: 0, persistent: true }),
+  // Found swords (combat/found-weapons.ts): bought, found in cave chests or dropped by bosses. One of each, kept through death and sinking.
+  ...FOUND_SWORDS.map(w => I({ id: w.id, name: w.name, desc: w.desc, category: 'weapon', stack: 1, sell: 0, persistent: true })),
   // Weapon upgrade recipes: one per weapon id (names match combat/weapons.ts `upgrade.recipe`), permanent unlocks.
   ...WEAPON_FAMILIES.flatMap(f => [2, 3, 4].map(t => I({ id: `recipe_${weaponId(f, t as 2 | 3 | 4)}`, name: `Recipe: ${f} tier ${t}`, desc: `Lets a smith forge ${weaponId(f, t as 2 | 3 | 4)}.`, category: 'blueprint', stack: 1, sell: 0, persistent: true }))),
   // Saltborn Cay quest items proposed by Goal 3 (ahoy-fd); ids confirmed as-is.
@@ -139,25 +151,29 @@ export const LOOT_TABLES: readonly LootTable[] = [
   { id: 'enemy.mire_stalker', source: 'enemy', rolls: 1, nothing: 0.3, entries: [E('beast_hide', 5), E('viper_fang', 3), E('antivenom', 0.5)] },
   { id: 'island.sleepers_isle', source: 'island', rolls: 1, nothing: 0.5, entries: [E('sailcloth', 3), E('scrap_iron', 3), E('herb_bundle', 2)] },
   { id: 'island.rumour_rock', source: 'island', rolls: 1, nothing: 0.5, entries: [E('obsidian_shard', 3), E('tempered_steel', 1), E('herb_bundle', 2)] },
-  { id: 'enemy.rumour_wraith', source: 'enemy', rolls: 1, nothing: 0.55, entries: [E('herb_bundle', 3), E('lantern_oil', 2), E('obsidian_shard', 1)] },
-  { id: 'enemy.hushwater_croc', source: 'enemy', rolls: 1, nothing: 0.35, entries: [E('beast_hide', 5), E('crab_claw', 1), E('reef_fish', 2), E('viper_fang', 1)] },
-  { id: 'enemy.hushwater_croc_guard', source: 'enemy', rolls: 2, nothing: 0.2, entries: [E('beast_hide', 4, 1, 3), E('tempered_steel', 3), E('healing_tonic', 2), E('scrap_iron', 3, 2, 3), E('gold_idol', 0.3)] },
+  { id: 'enemy.rumour_wraith', source: 'enemy', rolls: 1, nothing: 0.5, entries: [E('ghost_cloak', 3), E('herb_bundle', 3), E('lantern_oil', 2), E('obsidian_shard', 1)] },
+  { id: 'enemy.wraith_guard', source: 'enemy', rolls: 2, nothing: 0.25, entries: [E('ghost_cloak', 5), E('obsidian_shard', 2), E('healing_tonic', 1)] },
+  { id: 'enemy.wraith_cave', source: 'enemy', rolls: 2, nothing: 0.15, entries: [E('wraith_shroud', 3), E('ghost_cloak', 4), E('obsidian_shard', 2), E('gold_idol', 0.4)] },
+  { id: 'enemy.tiger', source: 'enemy', rolls: 1, nothing: 0.35, entries: [E('tiger_fang', 4), E('beast_hide', 4, 1, 2), E('ration', 1)] },
+  { id: 'enemy.hushwater_croc', source: 'enemy', rolls: 1, nothing: 0.3, entries: [E('croc_skin', 6), E('beast_hide', 2), E('crab_claw', 1), E('reef_fish', 2), E('viper_fang', 1)] },
+  { id: 'enemy.hushwater_croc_guard', source: 'enemy', rolls: 2, nothing: 0.15, entries: [E('killer_croc_hide', 5), E('croc_skin', 4, 1, 2), E('tempered_steel', 3), E('healing_tonic', 2), E('scrap_iron', 3, 2, 3), E('gold_idol', 0.6)] },
   { id: 'enemy.chimp', source: 'enemy', rolls: 1, nothing: 0.5, entries: [E('beast_hide', 4), E('herb_bundle', 3), E('ration', 2)] },
-  { id: 'enemy.wolf', source: 'enemy', rolls: 1, nothing: 0.4, entries: [E('beast_hide', 5, 1, 2), E('ration', 2), E('herb_bundle', 2)] },
-  { id: 'enemy.wolf_leader', source: 'enemy', rolls: 2, nothing: 0.1, entries: [E('beast_hide', 5, 2, 4), E('tempered_steel', 3, 1, 2), E('healing_tonic', 2), E('gold_idol', 2)],
+  { id: 'enemy.wolf', source: 'enemy', rolls: 1, nothing: 0.35, entries: [E('wolf_mane', 5), E('beast_hide', 3, 1, 2), E('ration', 2), E('herb_bundle', 2)] },
+  { id: 'enemy.wolf_alpha', source: 'enemy', rolls: 1, nothing: 0.2, entries: [E('alpha_wolf_mane', 5), E('wolf_mane', 3), E('beast_hide', 3, 1, 2), E('healing_tonic', 1)] },
+  { id: 'enemy.wolf_leader', source: 'enemy', rolls: 2, nothing: 0.05, entries: [E('wolf_king_mane', 4), E('alpha_wolf_mane', 4, 1, 2), E('beast_hide', 5, 2, 4), E('tempered_steel', 3, 1, 2), E('healing_tonic', 2), E('gold_idol', 2)],
     guaranteed: [{ item: 'beast_hide', qty: 3 }] },
   { id: 'enemy.gorilla', source: 'enemy', rolls: 1, nothing: 0.35, entries: [E('beast_hide', 5, 1, 2), E('herb_bundle', 2), E('healing_tonic', 1), E('ration', 2)] },
   { id: 'boss.gorilla_king', source: 'boss', rolls: 3, nothing: 0.05, entries: [E('beast_hide', 4, 2, 4), E('tempered_steel', 3, 1, 3), E('obsidian_shard', 2, 1, 3), E('gold_idol', 2), E('forge_ember', 1), E('healing_tonic', 2, 1, 2)],
-    guaranteed: [{ item: 'beast_hide', qty: 3 }, { item: 'healing_tonic', qty: 3 }] },
+    guaranteed: [{ item: 'narukami', qty: 1 }, { item: 'beast_hide', qty: 3 }, { item: 'healing_tonic', qty: 3 }] },
   { id: 'quest.fetch_rudder_pin', source: 'quest', rolls: 0, entries: [], guaranteed: [{ item: 'wreck_manifest', qty: 1 }, { item: 'healing_tonic', qty: 2 }] },
   { id: 'boss.wreck_captain', source: 'boss', rolls: 3, entries: [E('tempered_steel', 4, 2, 4), E('gold_idol', 2), E('forge_ember', 1), E('trade_crate', 3, 1, 2)],
-    guaranteed: [{ item: 'key_wreck_vault', qty: 1 }, { item: 'key_forge_gate', qty: 1 }, { item: 'relic_tide_charm', qty: 1 }, ...WEAPON_FAMILIES.map(f => ({ item: `recipe_${weaponId(f, 2)}`, qty: 1 }))] },
+    guaranteed: [{ item: 'bakufu', qty: 1 }, { item: 'key_wreck_vault', qty: 1 }, { item: 'key_forge_gate', qty: 1 }, { item: 'relic_tide_charm', qty: 1 }, ...WEAPON_FAMILIES.map(f => ({ item: `recipe_${weaponId(f, 2)}`, qty: 1 }))] },
   { id: 'boss.blackwing_empress', source: 'boss', rolls: 2, nothing: 0.1, entries: [E('obsidian_shard', 4, 2, 4), E('tempered_steel', 3, 1, 3), E('forge_ember', 1), E('gold_idol', 2), E('healing_tonic', 2, 1, 2)],
-    guaranteed: [{ item: 'healing_tonic', qty: 3 }] },
+    guaranteed: [{ item: 'sword_of_victory', qty: 1 }, { item: 'healing_tonic', qty: 3 }] },
   { id: 'boss.killer_croc', source: 'boss', rolls: 3, nothing: 0.05, entries: [E('beast_hide', 4, 2, 4), E('tempered_steel', 4, 2, 4), E('obsidian_shard', 2, 1, 3), E('gold_idol', 2), E('forge_ember', 1), E('healing_tonic', 2, 1, 2)],
-    guaranteed: [{ item: 'beast_hide', qty: 3 }, { item: 'healing_tonic', qty: 3 }] },
+    guaranteed: [{ item: 'mistsplitter', qty: 1 }, { item: 'beast_hide', qty: 3 }, { item: 'healing_tonic', qty: 3 }] },
   { id: 'boss.moonfang', source: 'boss', rolls: 3, nothing: 0.05, entries: [E('tempered_steel', 5, 2, 4), E('obsidian_shard', 4, 1, 3), E('beast_hide', 3, 1, 2), E('gold_idol', 3), E('healing_tonic', 2, 1, 2)],
-    guaranteed: [{ item: 'beast_hide', qty: 2 }, { item: 'healing_tonic', qty: 3 }] },
+    guaranteed: [{ item: 'obsidian_great_sword', qty: 1 }, { item: 'beast_hide', qty: 2 }, { item: 'healing_tonic', qty: 3 }] },
 ];
 
 export const LOOT_BY_ID: ReadonlyMap<string, LootTable> = new Map(LOOT_TABLES.map(t => [t.id, t]));

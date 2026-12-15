@@ -12,7 +12,7 @@ import { groundY, islandById, islandRel, landAt } from './islands.js';
 import { pierOf } from './docking.js';
 import { cavesOf } from './caves.js';
 import { islandLayout, pushOutOfStructures } from './settlements.js';
-import { PIT_ARENA_R, PIT_GATE_W, PIT_MOUND_R, SALTWICK_ISLAND_ID, saltwickPit } from './saltwick-pit.js';
+import { PIT_ARENA_R, PIT_FLAT_R, PIT_GATE_W, PIT_RING_R, SALTWICK_ISLAND_ID, saltwickPit } from './saltwick-pit.js';
 
 /** Every island with primates: Saltwick (`saltborn_cay`) and Lone Palm (village Palmrest). */
 export const PRIMATE_ISLAND_IDS: readonly string[] = [SALTWICK_ISLAND_ID, 'lone_palm'];
@@ -98,16 +98,18 @@ export function primateSpawnPlan(): PrimateSpawnPlan[] {
   return out;
 }
 
-/** True on open arena ground: inside the stones, outside the mound's dome, not inside a stone's collision. */
+/** True on open ground just outside the ring of stones round the boss arena (level ground), not inside a collision. */
 function guardSpotOk(x: number, z: number): boolean {
   const pit = saltwickPit(), m = pit.mound, d = Math.hypot(x - m.x, z - m.z);
-  if (d < PIT_MOUND_R + 3 || d > PIT_ARENA_R - 3) return false;
+  // The guard stands AROUND the boss space (outside the ring of stones), never inside the arena with the boss.
+  if (d < PIT_RING_R + 2.5 || d > PIT_FLAT_R + 4) return false;
   return !pushOutOfStructures(x, z, 0.8).blocked;
 }
 
 /**
- * The Mound's honour guard. The silverbacks stand just inside the gate, one each side of the way in, facing out; the gorillas and chimps are spread
- * round the arena on alternating places of a ring `ringRadius` m from the mound (chimps between the gorillas), facing the gate.
+ * The Mound's honour guard. The silverbacks stand just OUTSIDE the gate, one each side of the way in, facing out; the gorillas and chimps are spread
+ * round the outside of the stones on alternating places of a ring `ringRadius` m from the mound (chimps between the gorillas), facing the mound.
+ * None of them stands inside the arena: the guardians are around the boss space, not in it.
  */
 export function moundGuards(counts: Record<PrimateArchetype, number>): PrimateSpawnPlan[] {
   const pit = saltwickPit(), out: PrimateSpawnPlan[] = [];
@@ -125,7 +127,7 @@ export function moundGuards(counts: Record<PrimateArchetype, number>): PrimateSp
   const gateFacing = Math.atan2(sx, sz);
   for (let i = 0; i < G.silverbacks; i++) {
     const side = G.silverbacks <= 1 ? 0 : (i / (G.silverbacks - 1) - 0.5) * 2;     // -1 .. 1
-    const r = PIT_ARENA_R - G.gateInset + 2;
+    const r = PIT_RING_R + 5;
     put('silverback', pit.x + sx * r + px * side * (PIT_GATE_W * 0.75), pit.z + sz * r + pz * side * (PIT_GATE_W * 0.75), gateFacing, i);
   }
   // The ring: gorillas and chimps alternate, starting a quarter turn from the gate so the first thing through the gate meets the silverbacks.

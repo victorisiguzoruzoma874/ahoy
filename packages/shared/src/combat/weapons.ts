@@ -1,6 +1,7 @@
 // Data-driven weapon table: 3 families x 4 tiers (spec §11). Every §11.6 stat is a field; combat rules read only this.
 // Add a family by extending WEAPON_FAMILIES in mod/contract.ts and adding a row group here; no rules code changes.
 // Economy lives elsewhere: `upgrade` carries ids only (recipe/gate owned by the progression goal).
+import { FOUND_SWORDS } from './found-weapons.js';
 import { FOUND_WEAPONS, WEAPON_FAMILIES, WEAPON_TIERS, isFoundWeapon, weaponId, type ItemId, type WeaponFamily, type WeaponSlotFamily, type WeaponId, type WeaponTier, type WorldFlagId } from '../mod/contract.js';
 
 export type StatusKind = 'bleed' | 'venom' | 'flame';
@@ -115,6 +116,12 @@ export const WEAPONS: Readonly<Record<WeaponId, WeaponDef>> = (() => {
       upgrade: { recipe: tier === 1 ? null : `recipe_${id}`, gate: tier === 4 ? `flag_forge_${family}_t4` : null },
     };
   }
+  for (const f of FOUND_SWORDS) out[f.id] = {
+    ...base, kind: 'melee', id: f.id, family: 'sword', tier: 1, name: f.name, damage: f.damage, attackInterval: f.attackInterval, reach: f.reach, arc: f.arc,
+    staminaCost: f.staminaCost, stagger: f.stagger, knockback: f.knockback, critChance: f.critChance, critMult: f.critMult,
+    comboLength: f.comboLength, comboWindowSec: f.comboLength > 1 ? 0.65 : 0, finisherMult: f.comboLength > 1 ? 1.4 + 0.1 * f.comboLength : 1,
+    blockStaminaCost: 8, parryWindowSec: 0.15, riposteMult: 1.3, upgrade: { recipe: null, gate: null },
+  };
   out[rustySword.id] = rustySword;
   out[oldRifle.id] = oldRifle;
   return out;

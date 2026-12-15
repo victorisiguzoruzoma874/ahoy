@@ -3,6 +3,7 @@
 // document and every function returns null, so callers fall back to plain colours. Textures are made per call: the caller owns
 // and disposes them.
 import * as THREE from 'three';
+import { ANISOTROPY } from './quality';
 
 function rnd(seed: number): () => number {
   let a = seed >>> 0;
@@ -15,7 +16,7 @@ function canvas(w: number, h: number): CanvasRenderingContext2D | null {
 }
 function tex(ctx: CanvasRenderingContext2D, srgb: boolean): THREE.CanvasTexture {
   const t = new THREE.CanvasTexture(ctx.canvas);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = ANISOTROPY;
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   return t;
 }
@@ -97,6 +98,6 @@ export function signTexture(name: string): THREE.Texture | null {
   c.fillStyle = 'rgba(255,230,180,0.35)'; c.fillText(name, W / 2 + 2, H / 2 + 3);   // lit lower lip of the groove
   c.fillStyle = '#1c1008'; c.fillText(name, W / 2, H / 2);
   const t = new THREE.CanvasTexture(c.canvas);
-  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = ANISOTROPY;
   return t;
 }

@@ -7,7 +7,7 @@ import { groundY, islandById, landAt } from './islands.js';
 import { pierOf } from './docking.js';
 import { cavesOf } from './caves.js';
 import { pushOutOfStructures } from './settlements.js';
-import { PIT_ARENA_R, PIT_MOUND_R, saltwickPit } from './saltwick-pit.js';
+import { PIT_ARENA_R, PIT_RING_R, saltwickPit } from './saltwick-pit.js';
 import { primateSpawnPlan, PRIMATE_ISLAND_IDS } from './primate-spawns.js';
 
 describe('primate archetypes', () => {
@@ -122,16 +122,16 @@ describe('primate spawn plan', () => {
 
 describe("the Mound's honour guard", () => {
   const pit = saltwickPit(), plan = primateSpawnPlan(), guards = plan.filter(p => p.group === 'mound-guard');
-  it('stands on Saltwick only: silverbacks at the gate, gorillas and chimps inside the stones', () => {
+  it('stands on Saltwick only: silverbacks outside the gate, gorillas and chimps round the outside of the stones', () => {
     expect(guards.every(g => g.island === 'saltborn_cay')).toBe(true);
     expect(guards.filter(g => g.archetype === 'silverback')).toHaveLength(P.guards.silverbacks);
     expect(guards.filter(g => g.archetype === 'gorilla')).toHaveLength(P.guards.gorillas);
     expect(guards.filter(g => g.archetype === 'chimp')).toHaveLength(P.guards.chimps);
   });
-  it('is inside the arena, off the mound, and every guard can still reach the boss', () => {
+  it('is AROUND the boss space, outside the ring of stones and never inside the arena', () => {
     for (const g of guards) {
       const d = Math.hypot(g.x - pit.mound.x, g.z - pit.mound.z);
-      expect(d).toBeGreaterThan(PIT_MOUND_R); expect(d).toBeLessThan(PIT_ARENA_R);
+      expect(d).toBeGreaterThan(PIT_RING_R); expect(d).toBeGreaterThan(PIT_ARENA_R);
       expect(g.leash).toBe(P.guards.leash); expect(g.wander).toBe(P.guards.wander);
     }
   });

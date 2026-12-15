@@ -11,6 +11,7 @@ import { CrocFigure } from './croc-figure';
 import { KillerCrocFigure } from './killer-croc-figure';
 import { PrimateFigure, isGuardId, isPrimateArchetype } from './primate-figure';
 import { WolfFigure, type WolfVariant } from './wolf-figure';
+import { TigerFigure } from './tiger-figure';
 import { DustFx } from './hushwater-fx';
 import { shakeFalloff } from './hushwater-fight';
 import { enemyAttackClip, enemyLook, kitProp, reactionClip, type Clip } from './combat-anim';
@@ -80,12 +81,14 @@ export class EnemyViews {
     const animal = def.kit.animal as string | undefined;
     const primate = isPrimateArchetype(v.archetype);
     const wolf = animal === 'wolf';
-    const selfScaled = animal === 'killer_croc' || primate || wolf;
+    const tiger = animal === 'tiger';
+    const selfScaled = animal === 'killer_croc' || primate || wolf || tiger;
     const ch = animal === 'wraith' ? new WraithFigure(this.quality, seed) as unknown as Character
       : animal === 'croc' ? new CrocFigure(seed, this.quality) as unknown as Character
       : animal === 'killer_croc' ? new KillerCrocFigure(def.kit.scale, this.quality, { fx: this.dustFx, shake: (a, x, z) => this.onShake?.(a, x, z), viewer: () => this.viewer?.() ?? null }) as unknown as Character
       : primate ? new PrimateFigure(v.archetype as 'chimp' | 'gorilla' | 'silverback', seed, { ground: this.groundY, fx: this.dustFx, shake: (a, x, z) => this.onShake?.(a, x, z), viewer: () => this.viewer?.() ?? null }, this.quality, isGuardId(v.id)) as unknown as Character
       : wolf ? new WolfFigure((def.kit.variant ?? 'alpha') as WolfVariant, seed, this.quality, { shake: (a, x, z) => this.onShake?.(a, x, z) }) as unknown as Character
+      : tiger ? new TigerFigure(seed, this.quality) as unknown as Character
       : def.kit.animal ? new AnimalFigure(animal as AnimalKind, seed) as unknown as Character : createCharacter({ look: enemyLook(v.id, def.kit), role: 'npc_sailor', owner: 'npc', quality: this.quality, mocapCombat: true });
     ch.setWeapon(kitProp(def.kit));
     ch.root.scale.setScalar(selfScaled ? 1 : def.kit.scale);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { emptyLandProgress, type LandProgress } from '../mod/contract.js';
+import { FOUND_WEAPONS, emptyLandProgress, type LandProgress } from '../mod/contract.js';
+import { WEAPONS } from './weapons.js';
 import { WEAPON_ECONOMY } from '../balance.js';
 import { MERCHANTS, buyItem, merchantById, validateMerchantData } from '../islands-mod/merchants.js';
 import { ITEM_BY_ID } from '../islands-mod/items.js';
@@ -31,8 +32,8 @@ describe('normalizeWeapons', () => {
 describe('loadoutSlots', () => {
   it('shows every family even with nothing owned, never inventing a weapon', () => {
     const s = loadoutSlots(land(), { level: 1 });
-    expect(s.map(x => x.family)).toEqual(['dagger', 'cutlass', 'deagle', 'sword', 'rifle']);
-    for (const x of s.filter(y => y.family !== 'sword' && y.family !== 'rifle')) { expect(x.weapon).toBeNull(); expect(x.state).toBe('empty'); expect(x.sources.length).toBeGreaterThan(0); }
+    expect(s.map(x => x.family)).toEqual(['dagger', 'cutlass', 'deagle', ...FOUND_WEAPONS.map(id => WEAPONS[id].family)]);
+    for (const x of s.slice(0, 3)) { expect(x.weapon).toBeNull(); expect(x.state).toBe('empty'); expect(x.sources.length).toBeGreaterThan(0); }
     expect(s.find(x => x.family === 'sword')).toMatchObject({ weapon: null, state: 'locked' });
     expect(s.find(x => x.family === 'rifle')).toMatchObject({ weapon: null, state: 'locked' });
     expect(startingWeapon(land())).toBeNull();
@@ -40,7 +41,7 @@ describe('loadoutSlots', () => {
   it('marks owned vs equipped, and the best tier per family', () => {
     const p = land({ items: { dagger_t1: 1, cutlass_t1: 1 }, weaponTiers: { dagger: 1, cutlass: 3 }, equipped: 'cutlass_t3' });
     const s = loadoutSlots(p, { level: 1 });
-    expect(s.map(x => x.state)).toEqual(['owned', 'equipped', 'empty', 'locked', 'locked']);
+    expect(s.map(x => x.state)).toEqual(['owned', 'equipped', 'empty', ...FOUND_WEAPONS.map(() => 'locked')]);
     expect(s[1].weapon).toBe('cutlass_t3');
     expect(ownedTier(p, 'cutlass')).toBe(3);
   });

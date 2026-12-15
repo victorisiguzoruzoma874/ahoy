@@ -239,7 +239,7 @@ describe('held accessories (cane, staff, mug, clasped hands)', () => {
     expect(props()).not.toContain('R:cane');
     el.dispose();
     // The own / player figure never holds one (even with an elder reference id), and the weapon rule is untouched.
-    const me = createCharacter({ look: 0, role: 'crew', owner: 'tide_reavers', quality: 'low', unarmedIdle: true, own: true });
+    const me = createCharacter({ look: 0, role: 'crew', owner: 'tide_reavers', quality: 'low', unarmedIdle: true, own: true }, true);
     me.setPose('idle'); me.update(0.1, 0);
     expect((me as unknown as { held: unknown }).held).toBeNull();
     me.dispose();

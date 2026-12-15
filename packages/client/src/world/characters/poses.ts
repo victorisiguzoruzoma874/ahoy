@@ -72,6 +72,8 @@ export interface PoseCtx {
   mocapCombat?: boolean;
   /** Counts the sword swings played, so consecutive slashes alternate the outward and the inward cut. */
   combo?: number;
+  /** Length (s) of the one-shot being played: a captured clip that should run at its own speed (the rifle shot) reads real seconds from it. */
+  shotSec?: number;
   /** Seconds this player has stood still in the idle pose: the calm stand turns into the fidget after IDLE_CALM_SEC. */
   idleFor?: number;
 }
@@ -1000,14 +1002,28 @@ function guardPose(P: PoseState, c: PoseCtx): void {
   freeArm(P);
 }
 function parry(P: PoseState, c: PoseCtx): void {
+  if (c.mocapCombat ?? c.mocap) {
+    // A blow on the raised guard: the captured reaction (the body rocks back off the block and recovers), with the blade held across the body as in the guard.
+    stand(P, c.d);
+    const u = frac(c.T / POSE_LOOP.parry);
+    applyClip(P, c.d, 'blockReact', u * CLIPS.blockReact.duration * 0.9);
+    weaponProp(P, c, 'cutlass'); aimDir(P.propDir, P.propUp, 0.45, 1.15);
+    return;
+  }
   guardPose(P, { ...c, T: 0 });
   const u = frac(c.T / POSE_LOOP.parry), k = bump(u, 0.08, 0.75, 0.14);
   P.armR.target.set(-0.1 - 0.5 * k, 1.4 - 0.05 * k, 0.42 + 0.12 * k);
   aimDir(P.propDir, P.propUp, 0.45 - 1.5 * k, 1.15 - 0.55 * k);
   P.spine.y += -0.35 * k; P.hips.y += -0.1 * k; P.head.y += 0.3 * k;
 }
-/** The motion-captured cuts of a sword chain, by combo index: outward, inward, the forward great slash, then the kneeling slam (it wraps after the fourth). */
-export const SLASH_COMBO: readonly ClipId[] = ['slashOut', 'slashIn', 'slashGreat', 'slashSlam'];
+/**
+ * The motion-captured cuts of a melee chain, by combo index. The sword's own four (outward, inward, the forward great slash, the kneeling slam) are mixed with the
+ * axe fighter's: the three-cut and two-cut combos, the long combo's cuts, the backhand, the downward chop and the low 360. A run of presses
+ * walks down the list (it wraps after the last), so a long fight never repeats the same swing back to back.
+ */
+export const SLASH_COMBO: readonly ClipId[] = [
+  'slashOut', 'slashIn', 'axeC2a', 'axeC2b', 'axeC2c', 'slashGreat', 'axeC3a', 'axeC3b', 'axeBackhand', 'axeC1a', 'axeC1b', 'axeDown', 'axeSpin', 'slashSlam',
+];
 function slash(P: PoseState, c: PoseCtx): void {
   const { d } = c; stand(P, d);
   const u = frac(c.T / POSE_LOOP.slash);
@@ -1038,7 +1054,16 @@ function strike(P: PoseState, c: PoseCtx, lunge: number): void {
   freeArm(P, 0.3 - 0.1 * k[5], 1.15, 0.28 - 0.1 * k[5]);
 }
 const stab = (P: PoseState, c: PoseCtx) => strike(P, c, 0.05);
-const lunge = (P: PoseState, c: PoseCtx) => strike(P, c, 0.3);
+/** The lunge is the captured leap attack (a few strides in, a jump and the blow as the feet land) where the captured clips play. */
+function lunge(P: PoseState, c: PoseCtx): void {
+  if (c.mocapCombat ?? c.mocap) {
+    stand(P, c.d);
+    applyClip(P, c.d, 'axeLeap', oneShotTime('axeLeap', frac(c.T / POSE_LOOP.lunge), IMPACT_U.lunge), { prop: true });
+    weaponProp(P, c, 'cutlass');
+    return;
+  }
+  strike(P, c, 0.3);
+}
 
 /** One-handed sidearm held out at eye height; the free arm back for balance. */
 function pistolStance(P: PoseState, c: PoseCtx, sway: number): void {
@@ -1051,20 +1076,42 @@ function pistolStance(P: PoseState, c: PoseCtx, sway: number): void {
   weaponProp(P, c, 'pistol'); P.propDir.set(0, 0.02, 1).normalize(); P.propUp.set(0, 1, -0.02);
   P.armL.ik = false; P.armL.upper.set(0.15, 0, 0.55); P.armL.elbow = -0.5; P.armL.hand.set(0.2, 0, 0.3);
 }
+/** The long gun is held in two hands: its own captured stance and shot (rifleAim / rifleFire), not the pistol's. */
+const isRifle = (c: PoseCtx): boolean => c.weapon === 'rifle';
 function aim(P: PoseState, c: PoseCtx): void {
   if (c.mocapCombat ?? c.mocap) {
-    // Held stance: the settled part of the shooting clip, breathing back and forth through a few frames of it (a smooth loop in POSE_LOOP.aim).
     stand(P, c.d);
+    if (isRifle(c)) {
+      // Shouldered rifle, breathing: the captured 3.1 s cycle plays at its own pace (T is in seconds while a hold runs on the clock).
+      applyClip(P, c.d, 'rifleAim', c.T, { prop: true });
+      weaponProp(P, c, 'rifle');
+      return;
+    }
+    // Held stance: the settled part of the shooting clip, breathing back and forth through a few frames of it (a smooth loop in POSE_LOOP.aim).
     applyClip(P, c.d, 'shoot', 0.45 + 0.4 * (0.5 - 0.5 * Math.cos(TAU * frac(c.T / POSE_LOOP.aim))), { prop: true });
     weaponProp(P, c, 'pistol');
     return;
   }
   pistolStance(P, c, Math.sin(TAU * frac(c.T / POSE_LOOP.aim)));
 }
+/** How hard the shot shoves the shooter: snaps in over `up` seconds, settles over `down`. */
+const recoil = (s: number, up: number, down: number): number => (s < up ? ss(s / up) : 1 - ss((s - up) / down));
 function shoot(P: PoseState, c: PoseCtx): void {
   if (c.mocapCombat ?? c.mocap) {
     stand(P, c.d);
     const u = frac(c.T / POSE_LOOP.shoot);
+    if (isRifle(c)) {
+      // The captured rifle shot at its own speed (the server's cooldown is longer than the clip: it ends back in the shouldered stance and holds it).
+      const clip = CLIPS.rifleFire, s = u * (c.shotSec ?? clip.duration - (clip.impact ?? 0));
+      applyClip(P, c.d, 'rifleFire', Math.min(clip.duration, (clip.impact ?? 0) + s), { prop: true });
+      weaponProp(P, c, 'rifle');
+      // A flintlock rifle kicks hard: the muzzle flips up, the shoulder is driven back, the head rocks and the body takes the shove through the legs.
+      const kick = recoil(s, 0.045, 0.34);
+      for (const [a] of P.arms) { a.target.y += 0.05 * kick; a.target.z -= 0.14 * kick; }
+      P.propDir.y += 0.34 * kick; P.propDir.normalize();
+      P.spine.x -= 0.1 * kick; P.chest.x -= 0.07 * kick; P.hipsPos.z -= 0.07 * kick; P.hipsPos.y -= 0.025 * kick; P.head.x -= 0.1 * kick;
+      return;
+    }
     applyClip(P, c.d, 'shoot', oneShotTime('shoot', u, IMPACT_U.shoot), { prop: true });
     weaponProp(P, c, 'pistol');
     // The captured recoil is faint: add the snap of the muzzle and the shove of the body that the shot should have.
@@ -1082,7 +1129,21 @@ function shoot(P: PoseState, c: PoseCtx): void {
   P.spine.x -= 0.16 * kick; P.chest.x -= 0.08 * kick; P.hipsPos.z -= 0.06 * kick; P.head.x -= 0.1 * kick;
   P.armL.upper.x -= 0.3 * kick;
 }
+/** Reloading the long gun: from the shouldered stance the muzzle comes up and the head drops to the lock, the left hand slides back to the breech, rams, and the rifle comes back down. */
+function rifleReload(P: PoseState, c: PoseCtx): void {
+  stand(P, c.d);
+  const u = frac(c.T / POSE_LOOP.reload);
+  applyClip(P, c.d, 'rifleAim', 0.4, { prop: true });
+  weaponProp(P, c, 'rifle');
+  const down = bump(u, 0.08, 0.86, 0.14), ram = bump(u, 0.3, 0.62, 0.06), jolt = bump(u, 0.62, 0.7, 0.025);
+  P.propDir.y += 0.75 * down; P.propDir.normalize();
+  P.head.x += 0.34 * down; P.spine.x += 0.1 * down; P.hipsPos.z += 0.02 * down;
+  // The left hand leaves the fore-end: back along the barrel toward the lock, then ramming forward and back.
+  P.armL.target.z -= 0.34 * down + 0.2 * ram * Math.sin(u * 40); P.armL.target.y -= 0.12 * down; P.armL.target.x += 0.1 * down;
+  P.armR.target.y -= 0.06 * jolt;
+}
 function reload(P: PoseState, c: PoseCtx): void {
+  if ((c.mocapCombat ?? c.mocap) && isRifle(c)) { rifleReload(P, c); return; }
   pistolStance(P, c, 0);
   const u = frac(c.T / POSE_LOOP.reload);
   const down = bump(u, 0.08, 0.86, 0.14), grab = bump(u, 0.24, 0.7, 0.1);

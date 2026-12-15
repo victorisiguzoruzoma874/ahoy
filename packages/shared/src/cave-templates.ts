@@ -91,38 +91,31 @@ export const TEMPLATES: Record<string, Template> = {
     edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9], [2, 10], [5, 11], [3, 12], [12, 13], [13, 14], [14, 6]],
     main: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], pool: 3, treasure: [10, 9], wild: [3, 7, 9],
   },
-  // Hollow of Echoes behind Hushfall (about 290 m deep): the great entrance hall, the pool hall with a cascade, a winding gallery,
-  // a junction with a loop round the west side, a long squeeze, a skeleton camp, a collapsed section, the approach and at the very
-  // back the huge circular boss arena (node 11, r 34, see `CaveDef.arena`). A high gallery overlooks the pool hall.
+  // The boss caves of Hollow of Echoes (behind Hushfall) and Moonfang's Den, about 290 m deep: ONE wide opening and ONE way down. The great
+  // entrance hall, the pool hall with its cascade, then a broad passage (never under 14 m across) that slopes gently down through a crystal
+  // grotto, a camp hall, a glow cave and the approach, to the huge circular boss arena at the very bottom (last node, r 34, see
+  // `CaveDef.arena`). No side branches, squeezes, loops or galleries to get lost in: the floor falls a steady ~12 m, grades under 0.1.
   cavern: {
     nodes: [
       N(0, 0, 9.6, 'mouth'), N(0, 15, 12, 'hall'), N(-4, 38, 17, 'falls'),                                         // 0-2 mouth, antechamber, pool hall
-      N(8, 64, 7, 'tunnel'), N(20, 86, 9.5, 'tunnel'), N(32, 108, 14, 'grotto'),                                    // 3-5 winding gallery with the crystal grotto
-      N(24, 132, 6.8, 'junction'), N(10, 150, 3.1, 'squeeze'), N(2, 163, 3.1, 'squeeze'),                          // 6-8 junction and the squeeze
-      N(4, 188, 9, 'camp'), N(2, 216, 7, 'collapse'),                                                               // 9-10 camp hall, collapsed timbers
-      N(2, 228, 7.5, 'approach'), N(0, 256, 34, 'arena'),                                                           // 11-12 approach, boss arena (arena = last node)
-      N(-46, 34, 8, 'alcove'), N(-52, 68, 8.5, 'tunnel'), N(-34, 100, 6.5, 'fungus'), N(-14, 116, 5.6, 'tunnel'),  // 13-16 west loop: vault, passage, glow cave, back to 6
-      N(60, 100, 9, 'alcove'),                                                                                      // 17 east alcove
-      N(36, 18, 5, 'ledge', 2), N(18, 44, 7, 'ledge', 4.6),                                                          // 18-19 ramp and the gallery over the pool hall
+      N(2, 66, 9, 'tunnel', -1.5), N(14, 92, 14, 'grotto', -3), N(20, 118, 9, 'tunnel', -4.5),                      // 3-5 the way down begins; crystal grotto
+      N(12, 146, 10, 'camp', -6), N(4, 172, 9, 'tunnel', -7.5), N(-4, 198, 11, 'fungus', -9),                       // 6-8 camp hall, glow cave
+      N(0, 224, 9, 'approach', -10.5), N(0, 256, 34, 'arena', -12),                                                 // 9-10 approach, boss arena (arena = last node)
     ],
-    edges: [
-      [0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9], [9, 10], [10, 11], [11, 12],
-      [2, 13], [13, 14], [14, 15], [15, 16], [16, 6], [5, 17], [1, 18], [18, 19],
-    ],
-    main: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], pool: 2, treasure: [17, 15], wild: [2, 5, 3], arena: 12,
+    edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9], [9, 10]],
+    main: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], pool: 2, treasure: [6, 8], wild: [2, 4, 7], arena: 10,
   },
-  // The Hollow Altar under the summit of Whisper Steps (about 275 m deep): a colossal hall behind the mouth, a pillared processional
-  // west and then south, an ossuary camp, a collapsed gallery, a narrow squeeze and the approach to the altar chamber (node 10, r 34).
-  // Two side crypts (11, 12). Level floors throughout: this is the fight's way in, no ramps.
+  // The Hollow Altar under the summit of Whisper Steps (about 275 m deep): ONE way down. A colossal hall behind the mouth, then a broad
+  // pillared processional (never under 16 m across) that slopes gently down past an ossuary camp and a collapsed gallery to the approach
+  // and the altar chamber (node 9, r 34). No side crypts, squeezes or branches: the floor falls a steady ~11 m, grades under 0.1.
   sanctum: {
     nodes: [
-      N(0, 0, 12, 'mouth'), N(0, 20, 15, 'hall'), N(-10, 47, 10, 'tunnel'), N(-22, 73, 9, 'junction'),             // 0-3
-      N(-14, 101, 13, 'camp'), N(6, 127, 7, 'tunnel'), N(10, 146, 3.4, 'squeeze'), N(4, 161, 3.4, 'squeeze'),     // 4-7
-      N(0, 183, 9, 'collapse'), N(0, 206, 8, 'approach'), N(0, 242, 34, 'arena'),                                  // 8-10 (arena = the deepest, fought in)
-      N(-50, 62, 8.5, 'alcove'), N(32, 98, 7.5, 'alcove'),                                                          // 11-12 side crypts
-      N(0, 242, 34, 'arena'),                                                                                       // 13 the arena again: a zero-length edge makes its whole rim a full circle (a lone cone would pinch in toward the gate)
+      N(0, 0, 12, 'mouth'), N(0, 20, 15, 'hall'), N(-12, 48, 10, 'tunnel', -1.5), N(-26, 76, 10, 'tunnel', -3),    // 0-3
+      N(-24, 104, 13, 'camp', -4.5), N(-8, 132, 9, 'tunnel', -6), N(8, 158, 9, 'tunnel', -7.5),                   // 4-6
+      N(10, 184, 10, 'collapse', -9), N(0, 210, 9, 'approach', -10), N(0, 244, 34, 'arena', -11),                  // 7-9 (arena = the deepest, fought in)
+      N(0, 244, 34, 'arena', -11),                                                                                  // 10 the arena again: a zero-length edge makes its whole rim a full circle (a lone cone would pinch in toward the gate)
     ],
-    edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9], [9, 10], [3, 11], [4, 12], [10, 13]],
-    main: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], treasure: [11, 12], wild: [2, 4, 8], arena: 10, arenaStyle: 'altar',
+    edges: [[0, 1], [1, 2], [2, 3], [3, 4], [4, 5], [5, 6], [6, 7], [7, 8], [8, 9], [9, 10]],
+    main: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9], treasure: [4, 7], wild: [2, 4, 7], arena: 9, arenaStyle: 'altar',
   },
 };

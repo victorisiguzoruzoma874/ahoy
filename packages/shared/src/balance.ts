@@ -321,8 +321,8 @@ export const SINK = {
   chestDespawnSec: 120,
   chestPickupRadius: 12,
   /** Gold reward for sinking an enemy player ship / NPC ship, added to the shooter's purse. */
-  bountyPlayerShip: 60,
-  bountyNpcShip: 30,
+  bountyPlayerShip: 300,
+  bountyNpcShip: 150,
 };
 export const EXTRACTION = {
   temporaryCount: 3,

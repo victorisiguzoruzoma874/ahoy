@@ -47,13 +47,14 @@ const W = (family: WeaponFamily, unlock?: Unlock): StockLine => L(weaponId(famil
 
 export const MERCHANTS: readonly MerchantDef[] = [
   { id: 'merch_saltborn', islandId: 'saltborn_cay', name: 'Net Landing Trader', buys: ['fish', 'forage', 'creature_drop', 'material'], upgradeCeiling: 2,
-    stock: [W('dagger'), W('cutlass'), L('ration', 5, 20), L('ammo_pistol', 2, 60), L('healing_tonic', 14, 6), L('lantern_oil', 6, 6), L('scrap_iron', 9, 15, { level: 2 }),
+    stock: [W('dagger'), W('cutlass'), L('dull_blade', 150, 1), L('cool_steel', 400, 1, { level: 2 }), L('ration', 5, 20), L('ammo_pistol', 2, 60), L('healing_tonic', 14, 6), L('lantern_oil', 6, 6), L('scrap_iron', 9, 15, { level: 2 }),
       ...WEAPON_FAMILIES.map(f => L(`recipe_${weaponId(f, 2)}`, 150, 1, { level: 3 }))] },
   { id: 'merch_sleepers', islandId: 'sleepers_isle', name: 'Wreck Broker', buys: ['material', 'treasure', 'creature_drop'], upgradeCeiling: 3,
     stock: [L('ration', 5, 10), L('ammo_pistol', 2, 40), L('healing_tonic', 14, 4), L('tempered_steel', 40, 4, { flags: ['flag_wreck_captain_down'] }),
       ...WEAPON_FAMILIES.map(f => L(`recipe_${weaponId(f, 3)}`, 400, 1, { flags: ['flag_wreck_captain_down'], items: [`recipe_${weaponId(f, 2)}`] }))] },
   { id: 'merch_rumour', islandId: 'rumour_rock', name: 'Forge Factor', buys: ['material', 'creature_drop', 'treasure'], upgradeCeiling: 4,
-    stock: [L('healing_tonic', 14, 4), L('antivenom', 22, 3), L('obsidian_shard', 36, 6, { minTier: 2 }),
+    stock: [L('great_sword', 2000, 1, { level: 5 }), L('bakufu', 2400, 1, { level: 6 }), L('narukami', 3000, 1, { level: 7 }), L('mistsplitter', 3800, 1, { level: 8 }), L('sword_of_victory', 4500, 1, { level: 9 }), L('obsidian_great_sword', 5000, 1, { level: 10 }),
+      L('healing_tonic', 14, 4), L('antivenom', 22, 3), L('obsidian_shard', 36, 6, { minTier: 2 }),
       L('forge_ember', 120, 2, { minTier: 3 }),
       L('ammo_pistol_piercing', 6, 30, { minTier: 4 }), L('ammo_pistol_shrapnel', 6, 30, { minTier: 4 }),
       ...WEAPON_FAMILIES.map(f => L(`recipe_${weaponId(f, 4)}`, 900, 1, { items: [`recipe_${weaponId(f, 3)}`, 'key_forge_gate'] }))] },
@@ -63,7 +64,7 @@ export const MERCHANTS: readonly MerchantDef[] = [
   { id: 'merch_quartermaster', islandId: 'saltborn_cay', name: 'Quartermaster Vess\'s Counter', buys: ['fish'], upgradeCeiling: 1,
     stock: [L('ration', 5, 20)] },
   { id: 'merch_lonepalm', islandId: 'lone_palm', name: 'Pearl Diver\'s Stall', buys: ['fish', 'forage', 'treasure'], upgradeCeiling: 1,
-    stock: [W('dagger'), L('ration', 5, 10), L('herb_bundle', 8, 8), L('lantern_oil', 6, 4)] },
+    stock: [W('dagger'), L('katana', 900, 1, { level: 3 }), L('ration', 5, 10), L('herb_bundle', 8, 8), L('lantern_oil', 6, 4)] },
   { id: 'merch_crescent', islandId: 'crescent_bay', name: 'Bay Chandler', buys: ['fish', 'forage', 'creature_drop'], upgradeCeiling: 2,
     stock: [W('deagle', { level: WEAPON_ECONOMY.deagleMinLevel }), L('ration', 5, 12), L('ammo_pistol', 2, 40), L('healing_tonic', 14, 4), L('sailcloth', 7, 12)] },
 ];

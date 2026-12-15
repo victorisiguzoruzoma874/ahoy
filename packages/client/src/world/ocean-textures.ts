@@ -3,6 +3,7 @@
 // used to break foam up. The ocean shader samples it at three scales with different scroll directions. All maths here is
 // pure and deterministic; only `oceanDetailTexture` touches three.js and the caller owns / disposes the result.
 import * as THREE from 'three';
+import { ANISOTROPY } from './quality';
 
 function rnd(seed: number): () => number {
   let a = seed >>> 0;
@@ -83,7 +84,7 @@ export function oceanDetailTexture(size = 256): THREE.DataTexture {
   t.minFilter = THREE.LinearMipmapLinearFilter;
   t.magFilter = THREE.LinearFilter;
   t.generateMipmaps = true;
-  t.anisotropy = 4;
+  t.anisotropy = ANISOTROPY;
   t.needsUpdate = true;
   return t;
 }

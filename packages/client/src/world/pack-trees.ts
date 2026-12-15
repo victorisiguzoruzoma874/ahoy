@@ -13,8 +13,11 @@ import { realisticTreeModels, type RealisticTreeModels } from './tree-models';
 export const PACK_TREES_URL = '/models/world/nature/trees.glb';
 export const UNDERGROWTH_URL = '/models/world/nature/undergrowth.glb';
 
-/** The kinds the pack replaces. */
-export const PACK_KINDS: readonly TreeKind[] = ['broadleaf', 'pine', 'bush'];
+/**
+ * The kinds the pack replaces. NONE any more: the pack's oaks, spruces and shrubs are solid, flat-shaded low-poly blobs with no real leaves, so the forest
+ * keeps the grown trees (tree-models.ts: leaf cards with painted veins, real needles) for every kind. (Set it back to ['broadleaf', 'pine', 'bush'] to use the pack.)
+ */
+export const PACK_KINDS: readonly TreeKind[] = [];
 
 /** The forest's model set with some kinds taken from the pack: those are solid, vertex-coloured, flat-shaded trees. */
 export interface HybridTreeModels extends RealisticTreeModels { pack: ReadonlySet<TreeKind> }

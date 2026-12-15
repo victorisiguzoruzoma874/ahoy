@@ -13,6 +13,7 @@ import { canLoadModels, floraModelsNow, loadFloraModels, treeModelsNow, type Flo
 import { floraPalette, isFloraKind, populateFlora } from './flora';
 import { FRUIT_CHANCE, isRealistic, realisticTreeModels } from './tree-models';
 import { landmarkTrees, loadHybridTreeModels, packKinds } from './pack-trees';
+import { buildSilhouettes, type Silhouettes } from './tree-silhouette';
 import { canLoadWorldModels } from './model-library';
 import { leafTexture } from './tree-textures';
 import { applySurfaceDetail } from './surface-detail';
@@ -103,6 +104,11 @@ export interface ForestView {
    * for an island seen from afar. No effect on low quality (already the low tier) or with the code-built shapes.
    */
   setFar(far: boolean): void;
+  /**
+   * Distance detail in three steps: 0 = the quality's own tiers around the viewer, 1 = the low-detail tree models (island seen from afar),
+   * 2 = one tiny instanced stand-in per tree kind (tree-silhouette.ts: same positions, heights and tints; an island a kilometre away).
+   */
+  setDistance(level: 0 | 1 | 2): void;
   /**
    * Where the camera is (world metres): the realistic trees near it are drawn in full detail, farther ones lighter (cheap to
    * call every frame; the sets are rebuilt only after the viewer has moved a few metres). No effect on the other tree sets.
@@ -202,7 +208,8 @@ export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniform
   let viewer: { x: number; z: number } | null = null, viewerAt: { x: number; z: number } | null = null;
   let farSet: { dispose(): void; triangles: number } | null = null;
   let loaded: TreeModels | null = null;
-  let usesModels = false, disposed = false, far = false;
+  let usesModels = false, disposed = false, far = false, level: 0 | 1 | 2 = 0;
+  let silSet: Silhouettes | null = null;
   const near = new THREE.Group(), distant = new THREE.Group();
   near.name = 'forest:near'; distant.name = 'forest:far'; distant.visible = false;
   group.add(near, distant);
@@ -224,9 +231,15 @@ export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniform
   };
   const farUsable = () => !!loaded && (tier !== 'low' || isRealistic(loaded)) && (Object.keys(counts) as TreeKind[]).every(k => counts[k] === 0 || loaded!.low[k].length > 0);
   const apply = (): void => {
-    const useFar = far && farUsable();
+    const useSil = level >= 2;
+    const useFar = far && !useSil && farUsable();
     if (useFar && !farSet) farSet = populateModels(distant, def, trees, 'low', fm, loaded!);
-    near.visible = !useFar; distant.visible = useFar;
+    if (useSil && !silSet) {
+      silSet = buildSilhouettes(trees, (t, k) => treeMatrix(def, k, t), (t, k) => { _col.set(REAL_GREENS[k][Math.floor(hashStr(`${t.x},${t.z}`, 2) * REAL_GREENS[k].length) % REAL_GREENS[k].length]); _col.offsetHSL(0, 0, (hashStr(`${t.x},${t.z}`, 3) - 0.5) * 0.08); return _col.clone(); });
+      group.add(silSet.group);
+    }
+    near.visible = !useFar && !useSil; distant.visible = useFar;
+    if (silSet) silSet.group.visible = useSil;
   };
   show(models ?? null);
   // Models still loading (or never asked for): keep the shapes on screen and swap when the file arrives.
@@ -249,15 +262,16 @@ export function buildForest(def: IslandDef, quality: Quality, wind?: WindUniform
   return {
     group, counts: countByKind(planned), instances: planned.length, materials: mats,
     get usesModels() { return usesModels; },
-    get triangles() { return (distant.visible ? farSet?.triangles : current?.triangles) ?? 0; },
-    setFar(v: boolean) { if (v === far) return; far = v; apply(); },
+    get triangles() { return (silSet?.group.visible ? silSet.triangles : distant.visible ? farSet?.triangles : current?.triangles) ?? 0; },
+    setFar(v: boolean) { if (v === far) return; far = v; if (!v) level = 0; else if (level === 0) level = 1; apply(); },
+    setDistance(l: 0 | 1 | 2) { if (l === level) return; level = l; far = l > 0; apply(); },
     setViewer(x: number, z: number) {
       viewer = { x, z };
       if (!current?.update || far) return;
       if (viewerAt && Math.hypot(x - viewerAt.x, z - viewerAt.z) < 3) return;
       viewerAt = { x, z }; current.update(x, z);
     },
-    dispose() { disposed = true; current?.dispose(); current = null; farSet?.dispose(); farSet = null; for (const d of owned) d.dispose(); group.removeFromParent(); },
+    dispose() { disposed = true; current?.dispose(); current = null; farSet?.dispose(); farSet = null; silSet?.dispose(); silSet = null; for (const d of owned) d.dispose(); group.removeFromParent(); },
   };
 }
 

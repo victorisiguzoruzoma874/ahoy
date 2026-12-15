@@ -159,7 +159,7 @@ export function islandHomes(def: IslandDef): AnimalHome[] {
     const h = hash(n, 7, def.seed);
     out.push({ id: `${def.id}.${species}${n++}`, species, islandId: def.id, x, z, radius: Math.min(roam, sp.roam) * (0.6 + 0.4 * h), speed: sp.speed * (0.7 + 0.6 * hash(n, 8, def.seed)), phase: hash(n, 9, def.seed) * TAU });
   };
-  // Village: farm animals about the houses, the square and the pier.
+  // Village: farm animals (no goats) about the houses, the square and the pier.
   const spot = (settle: { x: number; z: number; radius: number }, k: number, rr: number) => {
     const a = hash(k, 11, def.seed) * TAU, r = settle.radius * rr * (0.4 + 0.6 * hash(k, 12, def.seed));
     return { x: settle.x + Math.cos(a) * r, z: settle.z + Math.sin(a) * r };
@@ -167,7 +167,6 @@ export function islandHomes(def: IslandDef): AnimalHome[] {
   for (let i = 0; i < 6; i++) { const p = spot(village, i, 0.9); put('chicken', p.x, p.z); }
   for (let i = 0; i < 3; i++) { const p = spot(village, 20 + i, 1.0); put('pig', p.x, p.z); }
   for (let i = 0; i < 2; i++) { const p = spot(village, 30 + i, 0.8); put('dog', p.x, p.z, 16); }
-  for (let i = 0; i < 2; i++) { const p = spot(village, 40 + i, 1.1); put('goat', p.x, p.z, 8); }
   // Hamlets: a chicken or two and a dog.
   lay.settlements.slice(1).forEach((h, j) => { const p = spot(h, 50 + j, 0.8); put('chicken', p.x, p.z, 4); put('dog', h.x, h.z, 8); });
   // Beaches: crabs and tortoises on the sand just above the waterline.
@@ -177,22 +176,14 @@ export function islandHomes(def: IslandDef): AnimalHome[] {
     if (g < 0.5 || g > 2.2) continue;
     put(placed < 9 ? 'crab' : 'tortoise', p.x, p.z); placed++;
   }
-  // Forest: boars, monkeys and parrots among the trees (homes on tree positions).
+  // Forest: monkeys and parrots among the trees (homes on tree positions).
   // Inland trees only, so a roaming animal never wanders off the beach into the sea.
   const trees = lay.trees.filter(t => t.y > 2.5).length >= 8 ? lay.trees.filter(t => t.y > 2.5) : lay.trees;
   if (trees.length) {
     // Stand a couple of metres off the trunk so a home is never inside a tree.
     const beside = (t: { x: number; z: number }, k: number) => { const a = hash(k, 74, def.seed) * TAU; return { x: t.x + Math.cos(a) * 2.2, z: t.z + Math.sin(a) * 2.2 }; };
-    for (let i = 0; i < 4; i++) { const p = beside(trees[Math.floor(hash(i, 71, def.seed) * trees.length)], i); put('boar', p.x, p.z); }
     for (let i = 0; i < 3; i++) { const p = beside(trees[Math.floor(hash(i, 72, def.seed) * trees.length)], 10 + i); put('monkey', p.x, p.z); }
     for (let i = 0; i < 5; i++) { const p = beside(trees[Math.floor(hash(i, 73, def.seed) * trees.length)], 20 + i); put('parrot', p.x, p.z); }
-  }
-  // Highland: goats on the steep ground.
-  for (let k = 0, placed = 0; k < 160 && placed < 4; k++) {
-    const p = polar(def, hash(k, 81, def.seed) * TAU, 0.2 + 0.4 * hash(k, 82, def.seed));
-    const g = groundY(p.x, p.z);
-    if (g < def.peak * 0.4) continue;
-    put('goat', p.x, p.z); placed++;
   }
   // Gulls circle the coast and the village.
   for (let i = 0; i < 7; i++) {
@@ -233,13 +224,6 @@ export function islandHomes(def: IslandDef): AnimalHome[] {
   const open = (x: number, z: number, r: number) => groundY(x, z) >= 1.2 && !pushOutOfStructures(x, z, r).blocked;
   // A pack donkey or two by the storehouses of the village.
   for (let i = 0, placed = 0; i < 12 && placed < 2; i++) { const p = spot(village, 150 + i, 1.05); if (open(p.x, p.z, 1.2)) { put('donkey', p.x, p.z); placed++; } }
-  // Highland cattle graze the meadows above the village.
-  for (let k = 0, placed = 0; k < 200 && placed < 3; k++) {
-    const p = polar(def, hash(k, 161, def.seed) * TAU, 0.3 + 0.35 * hash(k, 162, def.seed));
-    const g = groundY(p.x, p.z);
-    if (g < Math.max(4, def.peak * 0.22) || g > def.peak * 0.7 || !open(p.x, p.z, 1.5)) continue;
-    put('highland_cattle', p.x, p.z); placed++;
-  }
   if (trees.length) {
     // Homes a few metres clear of a trunk, on open ground.
     const glade = (k: number, salt: number, off: number): { x: number; z: number } | null => {
@@ -250,8 +234,7 @@ export function islandHomes(def: IslandDef): AnimalHome[] {
       }
       return null;
     };
-    // Stags walk alone; spotted deer keep together; the wolves den far from the village.
-    for (let i = 0; i < 3; i++) { const p = glade(i, 171, 3.5); if (p) put('deer', p.x, p.z); }
+    // Spotted deer keep together; the wolves den far from the village. (No stags, goats, boars, cattle or elephants: removed.)
     const herd = glade(0, 181, 5);
     if (herd) for (let j = 0; j < 4; j++) {
       const a = hash(j, 183, def.seed) * TAU, q = { x: herd.x + Math.cos(a) * 3.2, z: herd.z + Math.sin(a) * 3.2 };
@@ -263,8 +246,6 @@ export function islandHomes(def: IslandDef): AnimalHome[] {
       const a = (j / 3) * TAU + hash(j, 193, def.seed), q = { x: den.x + Math.cos(a) * 3, z: den.z + Math.sin(a) * 3 };
       if (open(q.x, q.z, 0.8)) put('wolf', q.x, q.z);
     }
-    // Elephants: a pair on the two largest islands only.
-    if (def.radius >= 240) for (let i = 0; i < 2; i++) { const p = glade(i, 201, 7); if (p) put('elephant', p.x, p.z); }
   }
   // Folk that are not human (last of all, like every later arrival). A site is open ground well clear of the settlements,
   // inside a band of the island (rel = share of the shoreline radius) and of heights.

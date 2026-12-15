@@ -135,6 +135,8 @@ export class EntityManager implements EffectsLookup {
   sailOverride: number | null = null;
   /** Your on-foot walk intent this frame (input.ownWalkIntent), for local walk prediction in the swimmer layer. */
   ownWalk: { dx: number; dz: number; speed: number; sprint?: boolean; cargo?: number; hunger?: number } | null = null;
+  /** World angle your body should face while a gun is out and you stand still (combat-client aimFacing), so the muzzle points where the shot goes. */
+  ownFaceAim: number | null = null;
   private crewBudget = new CrewBudget();
   private budgetEntries: CrewBudgetEntry[] = [];
   /** v4 Phase C: the own body's predicted deck pose (world/onboard.ts), or null = place it from the snapshot. */
@@ -262,6 +264,7 @@ export class EntityManager implements EffectsLookup {
       ownWorking: !!sw && sw.phase === 'boarding' && !!sw.actionKey,
       instant: this.fresh,
       ownWalk: this.ownWalk,
+      ownFaceAim: this.ownFaceAim,
       ownLatest, ownLeadSec: age + ivSec,
     });
     this.sharks.update(snap.swimmers ?? [], id => this.swimmers.pos(id), dt, this.hulls());

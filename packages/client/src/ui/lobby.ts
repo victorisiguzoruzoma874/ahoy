@@ -459,7 +459,7 @@ export class Lobby {
     const design = SHIP_DESIGNS[this.store.selectedShipDesign];
     const designTile = tile('tile-design', designSvg(this.store.selectedShipDesign), design.name, 'Ship design', () => this.togglePanel('design'),
       this.panel === 'design', 'Ship design');
-    const wardrobeTile = tile('tile-wardrobe', portrait(p.look, p.faction ?? 'npc', 40, 'lobby-tile-portrait'), p.name, 'Wardrobe',
+    const wardrobeTile = tile('tile-wardrobe', portrait(p.look, p.faction ?? 'npc', 40, 'lobby-tile-portrait', true), p.name, 'Wardrobe',
       () => this.wardrobe.setOpen(!this.wardrobeOpen), this.wardrobeOpen, 'Wardrobe: change your captain’s look');
     return [factionTile, shipTile, designTile, wardrobeTile];
   }
@@ -552,7 +552,7 @@ export class Lobby {
 
   private buildProfile(p: PlayerProfile): Node[] {
     const open = () => this.wardrobe.setOpen(true);
-    const face = button(portrait(p.look, p.faction ?? 'npc', 84, 'profile-portrait-img'), 'profile-portrait', open,
+    const face = button(portrait(p.look, p.faction ?? 'npc', 84, 'profile-portrait-img', true), 'profile-portrait', open,
       { title: 'Open the wardrobe', 'aria-label': 'Change your captain’s look' });
     const fac = p.faction ? FACTIONS[p.faction] : null;
     const facLine = h('div', `profile-faction small ${fac ? '' : 'muted'}`, null, fac ? factionSwatch(p.faction!) : null, fac ? fac.displayName : 'No faction yet');

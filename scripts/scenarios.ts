@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { Game } from '../packages/server/src/game.ts';
-import { HARBOR_POSITIONS, HARBOR_RADIUS, TICK_RATE, MERCHANT, LOBBY, NPC_CREW, PROTOCOL_VERSION, DECK, deckLayoutFor, spotsFor, claimTolFor } from '../packages/shared/src/index.ts';
+import { HARBOR_POSITIONS, HARBOR_RADIUS, TICK_RATE, MERCHANT, LOBBY, NPC_CREW, PROTOCOL_VERSION, DECK, deckLayoutFor, spotsFor, claimTolFor, SINK } from '../packages/shared/src/index.ts';
 
 let fakeNow = 1_800_000_000_000;
 let seed = 42;
@@ -76,7 +76,7 @@ assert(bEnd && bEnd.result.outcome === 'sunk', 'B gets sunk voyage_end');
 assert.equal(bEnd.result.goldBanked, 30); // floor(200 * 0.15) + cargo 0
 assert.equal(bEnd.profile.gold, bGold0 + 30);
 assert(B.sinking); ok(`sunk: crew banked ${bEnd.result.goldBanked}, lost ${bEnd.result.cargoLostValue}`);
-assert.equal(A.purse, 60); ok('bounty 60 to shooter purse');
+assert.equal(A.purse, SINK.bountyPlayerShip); ok(`bounty ${SINK.bountyPlayerShip} to shooter purse`);
 assert.equal(a.last('profile').profile.stats.shipsSunk, 1);
 assert.equal(c.last('profile').profile.stats.shipsSunk, 1); ok('shooter crew stats');
 const chest = W.chests[0];
@@ -89,7 +89,7 @@ assert(b.last('lobby')); // back in lobby
 // ── Chest pickup
 A.x = chest.x; A.z = chest.z;
 steps(0.1);
-assert.equal(A.purse, 60 + chest.value);
+assert.equal(A.purse, SINK.bountyPlayerShip + chest.value);
 assert(a.events().some(e => e.e === 'chest_collected')); ok('chest pickup -> purse');
 
 // ── Trade
@@ -247,7 +247,7 @@ assert(n2.sinking, 'NPC should sink');
 assert(e.events().some(ev => ev.e === 'ship_sunk' && ev.shipId === n2.id && ev.byShipId === E.id));
 const npcChest = W.chests.find(ch => e.events().some(ev => ev.e === 'chest_spawned' && ev.chestId === ch.id));
 assert(npcChest && npcChest.value === 144, 'NPC chest value ' + npcChest?.value);
-assert.equal(E.purse, ep0 + 30); ok('NPC sunk: ship_sunk byShipId, chest 144, bounty +30');
+assert.equal(E.purse, ep0 + SINK.bountyNpcShip); ok(`NPC sunk: ship_sunk byShipId, chest 144, bounty +${SINK.bountyNpcShip}`);
 // Merchant relocation & restock
 const mm = W.merchants[1]; mm.stock.ammo = 3; const old = { x: mm.x, z: mm.z }; mm.relocatesIn = 0.1;
 steps(0.3);

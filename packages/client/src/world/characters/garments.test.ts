@@ -4,6 +4,7 @@ import { COAT_FROCK, coatButtonSpots, coatShape, necklaceCurve, tricornBrim, coa
 import { BONE_COUNT, B, BUILD_DIMS, BUILD_COUNT } from './rig';
 import { REFERENCE_CAST, referenceDims } from './reference-cast';
 import { sculptReferenceBody } from './reference-body';
+import { AxeCaptain } from './axe-captain';
 import { createCharacter, type Character, type Pose } from './index';
 import { SwimmerFigure } from '../swimmers';
 
@@ -66,12 +67,14 @@ const run = (c: Character, pose: Pose, sec = 1) => { c.setPose(pose); let t = 0;
 describe('the own swimmer', () => {
   it('wears the captain, remote swimmers keep their faction model', () => {
     const own = new SwimmerFigure('tide_reavers', 5, 'low', true), other = new SwimmerFigure('tide_reavers', 5, 'low', false);
-    expect(own.character().root.name).toContain('player-captain');
+    expect(own.character()).toBeInstanceOf(AxeCaptain);   // the player is the Axe Captain; the code-built captain stands in under him
+    expect(other.character()).not.toBeInstanceOf(AxeCaptain);
     expect(other.character().root.name).not.toContain('player-captain');
     own.character().dispose?.(); other.character().dispose?.();
   });
   it('shows no weapon standing unarmed, with the secondary motion running', () => {
-    const c = new SwimmerFigure('tide_reavers', 5, 'low', true).character();
+    // the code-built player captain (what stands in under the Axe Captain until his model loads)
+    const c = createCharacter({ look: 5, role: 'crew', owner: 'tide_reavers', quality: 'low', unarmedIdle: true, mocap: true, referenceId: 'player-captain', own: true }, true);
     for (const p of ['idle', 'walk', 'run', 'idle'] as Pose[]) { run(c, p); expect(visibleProps(c), p).toHaveLength(0); }
     c.setCarry('cutlass'); run(c, 'idle'); expect(visibleProps(c)).toHaveLength(1); expect(c.isDrawn()).toBe(false);
     c.setDrawn(true); run(c, 'idle', 1); expect(c.isDrawn()).toBe(true);

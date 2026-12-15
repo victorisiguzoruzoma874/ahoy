@@ -205,6 +205,8 @@ export function buildTerrain(def: IslandDef, step: number): THREE.BufferGeometry
 
 /** Metres off an island's shore beyond which its forest switches to the low-detail tree models. */
 export const FOREST_FAR = 320;
+/** Beyond this distance (m from the shore) an island's forest is drawn as one tiny stand-in per tree kind (tree-silhouette.ts). */
+export const FOREST_SIL = 650;
 
 /** Ground cover channels kept per terrain vertex (GroundMasks order: sand, dry, lush, soil, mud, rocky, gravel). */
 export const GROUND_CHANNELS = 7;
@@ -289,6 +291,8 @@ function buildRing(def: IslandDef, rel: number[], alpha: number[], rgb: THREE.Co
 
 interface IslandView {
   def: IslandDef;
+  /** Forest distance step last applied (0 full tiers, 1 low-detail models, 2 stand-ins). */
+  forestLevel?: 0 | 1 | 2;
   group: THREE.Group;
   terrain: THREE.Mesh;
   /** Short grass in clusters around the camera (world/grass.ts). */
@@ -571,9 +575,17 @@ export class IslandLayer {
       const close = Math.hypot(v.def.x - focus.x, v.def.z - focus.z) < v.def.radius * 3.2;
       const camDist = Math.hypot(v.def.x - cam.x, v.def.z - cam.z);
       v.litter.setVisible(camDist < v.def.radius * 1.3 + 120);
+      v.litter.update(cam.x, cam.z);
       // Islands seen from well off their shore draw the low-detail tree models (hysteresis so it never flickers).
       const off = camDist - v.def.radius * 1.15;
-      if (off > FOREST_FAR + 30) v.forest.setFar(true); else if (off < FOREST_FAR - 30) v.forest.setFar(false);
+      // (three steps with hysteresis so an island on the boundary never flickers: full tiers < 320 m, low-detail models, then stand-ins past 650 m)
+      const lvl: 0 | 1 | 2 = v.forestLevel ?? 0;
+      let next: 0 | 1 | 2 = lvl;
+      if (lvl === 0 && off > FOREST_FAR + 30) next = 1;
+      if (lvl >= 1 && off < FOREST_FAR - 30) next = 0;
+      if (next === 1 && off > FOREST_SIL + 40) next = 2;
+      if (lvl === 2 && next === 2 && off < FOREST_SIL - 40) next = 1;
+      if (next !== lvl) { v.forestLevel = next; v.forest.setDistance(next); }
       v.forest.setViewer(cam.x, cam.z);
       // Rocks follow the same switch: pebbles and stones vanish (sub-pixel there), the rest take simple shapes.
       if (off > FOREST_FAR + 30 && !v.rocks.userData.far) {

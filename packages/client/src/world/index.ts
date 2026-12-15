@@ -5,6 +5,8 @@
 // over 0.45 s (smoothstep: lerped position / FOV / far, slerped rotation, log-lerped near plane). The on-board
 // controller (onboard.ts) is registered for the UI via onboard-api.ts `getOnboardApi()`.
 import * as THREE from 'three';
+import { ShaderWarmup } from './shader-warmup';
+import { ShadowRange } from './shadow-range';
 import type { Connection } from '../net/connection';
 import type { Mode, Store } from '../state/store';
 import { SHIP_CLASSES, groundY } from '@ahoy/shared';
@@ -61,7 +63,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
 
   const quality = new QualityManager(store);
   let preset: QualityPreset = quality.preset;
-  const pixelRatio = () => Math.min(preset.pixelRatio * quality.resolutionScale, window.devicePixelRatio || 1);
+  const pixelRatio = () => quality.pixelRatio(window.devicePixelRatio || 1);
 
   // Antialias is fixed at context creation: enable it unless we start on a dense (≥2x) screen or at 'low'.
   const renderer = new THREE.WebGLRenderer({ antialias: pixelRatio() < 2, powerPreference: 'high-performance' });
@@ -199,6 +201,8 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   if (typeof ResizeObserver !== 'undefined') new ResizeObserver(resize).observe(host);
 
   quality.onResolutionChange(() => resize());
+  // Last resort on a weak GPU (resolution already at its floor): the sun-shadow map drops to half resolution per side, and comes back first on recovery.
+  quality.onShadowTier(tier => sky.setShadowQuality(tier > 0 ? Math.max(512, preset.shadowSize >> 1) : preset.shadowSize));
   quality.onChange((p) => {
     preset = p;
     renderer.shadowMap.enabled = p.shadowSize > 0;
@@ -221,8 +225,13 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   // ── post-processing hook (game-aa) ──
   // Post-processing stack and combat camera shake/FOV kick live in world/post.ts and world/camerafx.ts. installPostFx
   // wraps renderer.render for the main scene and follows the quality level (auto-drop included) and the canvas size.
+  // Shader warm-up (world/shader-warmup.ts): compiles the scene's materials a few at a time ahead of their first draw. `?nowarm` turns it off.
+  const warmup = new ShaderWarmup(renderer, scene, () => camera);
+  warmup.enabled = !new URLSearchParams(location.search).has('nowarm');
+  (window as unknown as { __ahoyWarm?: unknown }).__ahoyWarm = warmup.stats;
   void import('./post').then(({ installPostFx }) => installPostFx({
     renderer, scene, camera, store, quality, focus: () => rig.focus, delayMs: () => entities.delayMs,
+    beforeScene: () => warmup.tick(),
     cutscene: () => { const c = director.state(); return { shard: c.shard, ripple: c.ripple, active: c.active }; },
   }));
   // ── cutscenes (docs/CUTSCENES.md) ──
@@ -287,6 +296,10 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
   let last = start;
   let lastMode: Mode | null = null;
   const shadowConfigured = new WeakSet<THREE.Object3D>();
+  // Casters outside the sun-shadow box are switched off (world/shadow-range.ts). `?noshadowrange` turns it off.
+  const shadowRange = new ShadowRange(sky.sunLight);
+  shadowRange.enabled = !new URLSearchParams(location.search).has('noshadowrange');
+  (window as unknown as { __ahoyShadowRange?: unknown }).__ahoyShadowRange = shadowRange.stats;
   let nextShadowScan = 0;
 
   const walkerAt = new THREE.Vector3();
@@ -314,6 +327,7 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
       entities.sailOverride = input.atHelm ? input.localSail : null;
       entities.ownSteer = input.atHelm ? input.sentSteer : null;
       entities.ownWalk = input.ownWalkIntent();
+      entities.ownFaceAim = combat.installed.client.aimFacing();
       const blendBefore = blend;
       onFoot.frame(dt);
       ob.preUpdate(dt, now);
@@ -442,15 +456,19 @@ export function createWorld(host: HTMLElement, store: Store, net: Connection): v
     sky.followFocus(rig.focus.x, rig.focus.z);
     // Register newly spawned ships and crew at a bounded frequency.
     if (t >= nextShadowScan) {
+      shadowRange.begin();
       scene.traverse((object) => {
-        if (!(object instanceof THREE.Mesh) || shadowConfigured.has(object) || object.userData.skipAutoShadow) return;
+        if (!(object instanceof THREE.Mesh)) return;
+        if (shadowConfigured.has(object) || object.userData.skipAutoShadow) { shadowRange.visit(object); return; }
         shadowConfigured.add(object);
         const materials = Array.isArray(object.material) ? object.material : [object.material];
         if (materials.some(m => m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshLambertMaterial)) {
           object.castShadow = materials.every(m => !m.transparent);
           object.receiveShadow = true;
         }
+        shadowRange.visit(object);
       });
+      shadowRange.end();
       nextShadowScan = t + 0.5;
     }
     atmosphere.update(dt, t, camera);

@@ -176,6 +176,9 @@ export function propGeometry(id: PropId, quality: Quality, style: PropStyle = 'd
   }
   g = m.build(false);
   if (blade) g = appendBlade(g, blade);
+  // Where the shot leaves (prop-local metres), read by the muzzle flash (muzzle-fx.ts); +Z is the barrel direction.
+  if (id === 'rifle') g.userData.muzzle = [0, 0.115, 1.03];
+  else if (id === 'pistol') g.userData.muzzle = st === 'captain' ? [0, 0.108, 0.33] : [0, 0.125, 0.375];
   cache.set(key, g);
   return g;
 }
@@ -340,3 +343,6 @@ function staff(m: MeshBuilder, lo: boolean): void {
     m.paint(woodDark).ball(0.026, 0, 0.012, 0.01, 0.2);                                       // a knot
   }
 }
+
+/** The muzzle recorded on a gun prop geometry (prop-local metres), or null for props that do not shoot. */
+export const muzzleAnchor = (g: THREE.BufferGeometry): [number, number, number] | null => (g.userData.muzzle as [number, number, number] | undefined) ?? null;

@@ -1,5 +1,6 @@
 // Tiny procedurally generated textures (no external assets), created lazily and shared.
 import * as THREE from 'three';
+import { ANISOTROPY } from './quality';
 
 let glow: THREE.Texture | null = null;
 let star: THREE.Texture | null = null;
@@ -106,7 +107,7 @@ export function surfaceMaps(kind: 'wood' | 'canvas' | 'stone'): { map: THREE.Tex
   const map = new THREE.CanvasTexture(c);
   map.colorSpace = THREE.SRGBColorSpace;
   map.wrapS = map.wrapT = THREE.RepeatWrapping;
-  map.anisotropy = 4;
+  map.anisotropy = ANISOTROPY;
   const bumpMap = map.clone();
   bumpMap.colorSpace = THREE.NoColorSpace;
   bumpMap.needsUpdate = true;

@@ -93,6 +93,9 @@ export class Wardrobe {
   private coolTimer = 0;
   private failed = false;
   private opts = {} as Record<Exclude<keyof Appearance, 'eyepatch'>, HTMLButtonElement[]>;
+  /** Every dress-up row: kept for the saved look's sake but never shown, because the player is always the Axe Captain, who comes as he is. */
+  private dressRows: HTMLElement[] = [];
+  private axeNote = h('p', 'wd-note', null, 'You sail as the Axe Captain. His look is his own and his battle axe is his only weapon, so there is nothing to dress.');
   private patchBtn: HTMLButtonElement;
   private patchState = h('span', 'wd-switch-state');
   private preview: HTMLImageElement;
@@ -106,7 +109,7 @@ export class Wardrobe {
   onToggle: (open: boolean) => void = () => {};
 
   constructor(private store: Store, private net: Connection) {
-    this.preview = portrait(null, 'npc', PREVIEW_SIZE, 'wd-portrait');
+    this.preview = portrait(null, 'npc', PREVIEW_SIZE, 'wd-portrait', true);
 
     const rows: HTMLElement[] = [];
     for (const field of ROW_ORDER) {
@@ -129,11 +132,16 @@ export class Wardrobe {
       }
       list.append(...btns);
       this.opts[field] = btns;
-      rows.push(h('div', `wd-row wd-row-${field}`, null, h('span', 'wd-label', null, FIELD_LABEL[field]), list));
+      const row = h('div', `wd-row wd-row-${field}`, null, h('span', 'wd-label', null, FIELD_LABEL[field]), list);
+      this.dressRows.push(row);
+      rows.push(row);
     }
     this.patchBtn = button(h('span', 'wd-switch-inner', null, h('span', 'wd-switch-track', null, h('span', 'wd-switch-knob')), this.patchState),
       'wd-switch', () => this.pick('eyepatch', this.draft.eyepatch ? 0 : 1), { role: 'switch', 'aria-checked': 'false', 'aria-label': 'Eyepatch' });
-    rows.push(h('div', 'wd-row wd-row-eyepatch', null, h('span', 'wd-label', null, 'Eyepatch'), h('div', 'wd-opts', null, this.patchBtn)));
+    const patchRow = h('div', 'wd-row wd-row-eyepatch', null, h('span', 'wd-label', null, 'Eyepatch'), h('div', 'wd-opts', null, this.patchBtn));
+    this.dressRows.push(patchRow);
+    rows.push(patchRow);
+    rows.unshift(this.axeNote);
 
     const randomBtn = button(h('span', 'wd-btn-inner', null, html(DICE_ICON), 'Randomize'), 'ui-btn is-sm wd-random', () => this.randomize(),
       { title: 'Roll a random look' });
@@ -209,8 +217,9 @@ export class Wardrobe {
 
   private randomize(): void {
     const cur = encodeAppearance(this.draft);
-    let next = randomAppearance();
-    for (let i = 0; i < 4 && encodeAppearance(next) === cur; i++) next = randomAppearance();
+    const roll = () => randomAppearance();
+    let next = roll();
+    for (let i = 0; i < 4 && encodeAppearance(next) === cur; i++) next = roll();
     this.draft = next;
     this.changed();
   }
@@ -272,11 +281,12 @@ export class Wardrobe {
         if (b.getAttribute('aria-checked') !== String(on)) b.setAttribute('aria-checked', String(on));
       });
     }
+    for (const row of this.dressRows) setHidden(row, true);
     const patch = a.eyepatch === 1;
     toggleClass(this.patchBtn, 'active', patch);
     if (this.patchBtn.getAttribute('aria-checked') !== String(patch)) this.patchBtn.setAttribute('aria-checked', String(patch));
     setText(this.patchState, patch ? 'Worn' : 'None');
-    setPortrait(this.preview, look, owner, PREVIEW_SIZE);
+    setPortrait(this.preview, look, owner, PREVIEW_SIZE, true);
     setText(this.nameEl, p?.name ?? 'Captain');
     const f = p?.faction ? FACTIONS[p.faction] : null;
     setText(this.factionEl, f ? `${f.displayName} colours` : 'Unpledged — faction colours come with your pledge');

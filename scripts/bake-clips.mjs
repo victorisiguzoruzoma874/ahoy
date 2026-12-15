@@ -32,14 +32,14 @@ import { FbxClip } from './lib/fbx-clip.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url)), ROOT = path.resolve(HERE, '..');
 const OUT = path.join(ROOT, 'packages/client/src/world/characters/clip-data.ts');
-const BAKE_DATE = '2026-12-14';
+const BAKE_DATE = '2026-12-16';
 const args = process.argv.slice(2);
 
 /**
  * The clips. t0..t1 = window (s) of the source clip; fps = resampling rate; loop = the window is one seamless cycle (the last frame
  * is dropped, it repeats the first); impact = time (s) of the blow / shot inside the window, for one-shots;
  * drift = the clip carries root motion (it travels while it loops): the straight-line travel of the pelvis is removed so it stays in place;
- * prop = how the right-hand weapon direction is read: 'blade' (thumb axis of the hand, back edge = palm normal) or 'gun' (the forearm).
+ * prop = how the right-hand weapon direction is read: 'blade' (thumb axis of the hand, back edge = palm normal), 'gun' (the forearm) or 'rifle' (a two-handed long gun: the barrel runs from the right hand to the left, sights up).
  */
 export const SPECS = [
   { id: 'idle', file: 'Standing Idle 03.fbx', t0: 0, t1: 11.4, fps: 10, loop: true },          // the fidget: hands and shoulders keep moving
@@ -59,6 +59,28 @@ export const SPECS = [
   // sheath; stored as `impact`. Drawing plays the same clip backwards.
   { id: 'sheatheSword', file: 'Sheathing Sword.fbx', t0: 0, t1: 1.67, fps: 30, loop: false, prop: 'blade', gripNear: 'LeftUpLeg' },
   { id: 'holsterGun', file: 'Drawing Gun.fbx', t0: 0, t1: 2, fps: 30, loop: false, prop: 'gun', gripNear: 'RightUpLeg' },
+  // The long gun (two hands). Rifle Aiming Idle.fbx is one seamless 3.1 s breathing cycle of the shouldered rifle (the ready stance);
+  // Firing Rifle.fbx starts in that stance, kicks at ~0.1 s and settles back into it.
+  { id: 'rifleAim', file: 'Rifle Aiming Idle.fbx', t0: 0, t1: 3.1, fps: 15, loop: true, prop: 'rifle' },
+  { id: 'rifleFire', file: 'Firing Rifle.fbx', t0: 0, t1: 1.17, fps: 30, loop: false, impact: 0.1, prop: 'rifle' },
+  // Melee guard: the body rocking back as a heavy blow lands on a raised guard (the blow lands near 0.15 s).
+  { id: 'blockReact', file: 'Standing Block React Large.fbx', t0: 0, t1: 1.33, fps: 30, loop: false, impact: 0.15 },
+  // The axe fighter's swings (Standing Melee *.fbx, 30 fps; blows found from the speed of the axe head). Each combo file holds several cuts in a row: they are cut apart
+  // (wind-up, blow, follow-through) so that one press plays one cut and the next press plays the next, which makes the chain a combo. The blade follows the axe handle.
+  { id: 'axeC2a', file: 'Standing Melee Combo Attack Ver. 2.fbx', t0: 0.4, t1: 1.45, fps: 30, loop: false, impact: 1.0, prop: 'blade' },
+  { id: 'axeC2b', file: 'Standing Melee Combo Attack Ver. 2.fbx', t0: 1.3, t1: 2.15, fps: 30, loop: false, impact: 1.67, prop: 'blade' },
+  { id: 'axeC2c', file: 'Standing Melee Combo Attack Ver. 2.fbx', t0: 2.0, t1: 3.2, fps: 30, loop: false, impact: 2.63, prop: 'blade' },
+  { id: 'axeC3a', file: 'Standing Melee Combo Attack Ver. 3.fbx', t0: 0.4, t1: 1.45, fps: 30, loop: false, impact: 1.03, prop: 'blade' },
+  { id: 'axeC3b', file: 'Standing Melee Combo Attack Ver. 3.fbx', t0: 1.3, t1: 2.5, fps: 30, loop: false, impact: 1.77, prop: 'blade' },
+  { id: 'axeC1a', file: 'Standing Melee Combo Attack Ver. 1.fbx', t0: 1.3, t1: 2.6, fps: 30, loop: false, impact: 1.93, prop: 'blade', drift: true },
+  { id: 'axeC1b', file: 'Standing Melee Combo Attack Ver. 1.fbx', t0: 2.5, t1: 3.9, fps: 30, loop: false, impact: 2.93, prop: 'blade', drift: true },
+  { id: 'axeBackhand', file: 'Standing Melee Attack Backhand.fbx', t0: 0.3, t1: 1.9, fps: 30, loop: false, impact: 1.1, prop: 'blade' },
+  { id: 'axeDown', file: 'Standing Melee Attack Downward.fbx', t0: 0.1, t1: 1.4, fps: 30, loop: false, impact: 0.85, prop: 'blade' },
+  { id: 'axeSpin', file: 'Standing Melee Attack 360 Low.fbx', t0: 0.3, t1: 1.8, fps: 30, loop: false, impact: 1.0, prop: 'blade' },
+  { id: 'axeKick', file: 'Standing Melee Attack Kick Ver. 2.fbx', t0: 0.1, t1: 1.15, fps: 30, loop: false, impact: 0.65, prop: 'blade' },
+  { id: 'axeLeap', file: 'Standing Melee Run Jump Attack.fbx', t0: 0.9, t1: 2.5, fps: 30, loop: false, impact: 1.73, prop: 'blade', drift: true },
+  { id: 'axeTaunt', file: 'Standing Taunt Chest Thump.fbx', t0: 0, t1: 2.83, fps: 30, loop: false, impact: 0.7 },
+  { id: 'axeReact', file: 'Standing React Large From Right.fbx', t0: 0, t1: 1.77, fps: 30, loop: false, impact: 0.2 },
 ];
 export const STRIDE = 51;
 
@@ -125,13 +147,30 @@ function bake(spec0) {
       const hm = M4(W[id.RightHand]), col = (i) => new THREE.Vector3().setFromMatrixColumn(hm, i).normalize();
       let dir, up;
       if (spec.prop === 'blade') { dir = col(0); up = col(2); }
+      else if (spec.prop === 'rifle') { dir = posOf(W[id.LeftHand]).sub(posOf(W[id.RightHand])).normalize(); up = perp(new THREE.Vector3(0, 1, 0), dir).normalize(); }
       else { dir = posOf(W[id.RightHand]).sub(posOf(W[id.RightForeArm])).normalize(); up = perp(col(0), dir).normalize(); }
       up = perp(up, dir).normalize();
       f.push(dir.x, dir.y, dir.z, up.x, up.y, up.z);
     } else f.push(0, 0, 0, 0, 0, 0);
     frames.push(f);
   }
+  if (spec.prop === 'rifle') faceBarrelForward(frames);
   return { spec, frames, Lc, armLen };
+}
+
+/**
+ * Mixamo's rifle stance turns the body ~25 degrees: the barrel does not point where the character faces. The game fires along the facing, so the
+ * whole clip is turned about the vertical (the mean barrel direction of the clip becomes +Z): world-space channels (pelvis path and rotation, ankles,
+ * knee poles, barrel and sight directions) are rotated; everything stated in the chest's own axes is untouched.
+ */
+function faceBarrelForward(frames) {
+  let x = 0, z = 0; for (const f of frames) { x += f[45]; z += f[47]; }
+  const th = Math.atan2(x, z), q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -th), v = new THREE.Vector3();
+  const rot = (f, i) => { v.set(f[i], f[i + 1], f[i + 2]).applyQuaternion(q); f[i] = v.x; f[i + 1] = v.y; f[i + 2] = v.z; };
+  for (const f of frames) {
+    for (const i of [0, 31, 34, 38, 41, 45, 48]) rot(f, i);
+    const p = new THREE.Quaternion(f[3], f[4], f[5], f[6]).premultiply(q); f[3] = p.x; f[4] = p.y; f[5] = p.z; f[6] = p.w;
+  }
 }
 
 const r = (v, d) => { const x = Math.round(v * 10 ** d) / 10 ** d; return Object.is(x, -0) ? 0 : x; };
@@ -151,10 +190,10 @@ function build() {
   const head = `// GENERATED FILE: do not edit by hand. Re-generate with:  node scripts/bake-clips.mjs   (from the repo root; needs the Mixamo
 // FBX animations in the repository root, which are git-excluded and never shipped. --check verifies this file is current.)
 //
-// Motion for the local player's idle, swimming, treading, sword slashes and pistol shot. Only the MOTION of the downloaded Mixamo
+// Motion for the local player's idle, swimming, treading, sword slashes, pistol shot, rifle stance and shot and guard reaction. Only the MOTION of the downloaded Mixamo
 // animations is stored (joint trajectories normalised by leg length): no mesh, texture or skeleton. Baked ${BAKE_DATE} by scripts/bake-clips.mjs.
 //   Source animations: 'Standing Idle', 'Standing Idle 03', 'Treading Water', 'Swimming', 'Stable Sword Outward Slash', 'Stable Sword Inward Slash',
-//   'Shooting', 'Sheathing Sword', 'Drawing Gun' (Mixamo, Adobe; licence terms are not recorded in the files, see /CREDITS.md).
+//   'Shooting', 'Sheathing Sword', 'Drawing Gun', 'Rifle Aiming Idle', 'Firing Rifle', 'Standing Block React Large' (Mixamo, Adobe; licence terms are not recorded in the files, see /CREDITS.md).
 // Frame layout: see the header of scripts/bake-clips.mjs (STRIDE = ${STRIDE} numbers per frame).
 export interface ClipData {
   fps: number; frames: number; loop: boolean;

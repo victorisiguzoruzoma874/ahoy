@@ -13,7 +13,7 @@
 //           → dual-filter bloom (5 mips from half resolution, soft threshold, Karis-weighted prefilter)
 //           → one combined output pass: AO, bloom, Neutral tone mapping, the same grade, sRGB, vignette, film grain and a
 //             slight chromatic fringe at the edges; in the lobby it also applies depth of field focused on the captain
-//           → SMAA to the screen.
+//           → SMAA, then a contrast-adaptive sharpening pass to the screen (strength follows how far the render ratio is below the screen's).
 //           Tone mapping and sRGB conversion happen only in the output pass. Scene materials render linear HDR into the
 //           target because three.js skips tone mapping and colour-space output for render targets.
 //
@@ -149,6 +149,43 @@ void main() {
 	s += texture2D( tSrc, vUv + vec2( -h.x, -h.y ) ).rgb * 2.0;
 	gl_FragColor = vec4( s / 12.0 * weight, 1.0 );
 }`;
+
+/** Contrast-adaptive sharpening (after AMD FidelityFX CAS): sharpens only where there is local contrast to spare, so flat areas stay clean and
+ *  strong edges do not ring. Runs on the finished (sRGB, anti-aliased) picture, after SMAA. */
+const SHARPEN_FS = /* glsl */`
+uniform sampler2D tSrc;
+uniform vec2 srcTexel;
+uniform float amount;
+varying vec2 vUv;
+void main() {
+	vec3 e = texture2D( tSrc, vUv ).rgb;
+	vec3 b = texture2D( tSrc, vUv + vec2( 0.0, -srcTexel.y ) ).rgb;
+	vec3 d = texture2D( tSrc, vUv + vec2( -srcTexel.x, 0.0 ) ).rgb;
+	vec3 f = texture2D( tSrc, vUv + vec2( srcTexel.x, 0.0 ) ).rgb;
+	vec3 h = texture2D( tSrc, vUv + vec2( 0.0, srcTexel.y ) ).rgb;
+	vec3 mn = min( min( min( d, e ), min( f, b ) ), h );
+	vec3 mx = max( max( max( d, e ), max( f, b ) ), h );
+	vec3 amp = sqrt( clamp( min( mn, 1.0 - mx ) / max( mx, vec3( 1e-4 ) ), 0.0, 1.0 ) );
+	vec3 w = amp * ( -1.0 / mix( 8.0, 5.0, amount ) );
+	vec3 col = ( ( b + d + f + h ) * w + e ) / ( 1.0 + 4.0 * w );
+	gl_FragColor = vec4( clamp( col, 0.0, 1.0 ), 1.0 );
+}`;
+
+/**
+ * Sharpening strength in 0..0.7: a light touch at the screen's own resolution, more when the render ratio is below the screen's (the browser then
+ * scales the canvas up, which softens it: the 1.5 ceiling on a 2x screen, or the adaptive scale trimming it).
+ */
+export function sharpenAmount(renderRatio: number, deviceRatio: number): number {
+  const soft = Math.max(0, Math.min(0.5, 1 - renderRatio / Math.max(1, deviceRatio)));
+  return Math.min(0.7, 0.25 + 0.9 * soft);
+}
+/** `?sharpen=0` (or `window.__ahoySharpenOff`) leaves out the sharpening pass: SMAA goes straight to the screen. */
+function sharpenEnabled(): boolean {
+  try {
+    if ((window as unknown as { __ahoySharpenOff?: boolean }).__ahoySharpenOff) return false;
+    return new URLSearchParams(location.search).get('sharpen') !== '0';
+  } catch { return true; }
+}
 
 /** Combined output pass (RawShaderMaterial, like three's OutputPass, so the tone-mapping / colour-space chunks are
  *  included exactly once and never injected a second time by the renderer). */
@@ -334,6 +371,9 @@ class HighStack {
   private bloom = new Bloom(5);
   private gtao: GTAOPass;
   private smaa = new SMAAPass();
+  private smaaRT: THREE.WebGLRenderTarget;
+  private sharpen: THREE.ShaderMaterial;
+  private sharpenQuad: FullScreenQuad;
   private output: THREE.RawShaderMaterial;
   private quad: FullScreenQuad;
   private w = 0;
@@ -352,6 +392,13 @@ class HighStack {
     this.gtao.updateGtaoMaterial({ radius: 1.4, distanceExponent: 1.6, thickness: 1.2, scale: 1.0, samples: 8, distanceFallOff: 1, screenSpaceRadius: false });
     this.gtao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 6 });
     this.smaa.renderToScreen = true;
+    this.smaaRT = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false });
+    this.smaaRT.texture.name = 'post.smaa';
+    this.sharpen = new THREE.ShaderMaterial({
+      vertexShader: QUAD_VS, fragmentShader: SHARPEN_FS, depthTest: false, depthWrite: false, blending: THREE.NoBlending,
+      uniforms: { tSrc: { value: this.smaaRT.texture }, srcTexel: { value: new THREE.Vector2(1, 1) }, amount: { value: 0.3 } },
+    });
+    this.sharpenQuad = new FullScreenQuad(this.sharpen);
     this.output = new THREE.RawShaderMaterial({
       name: 'AhoyOutput', vertexShader: OUTPUT_VS, fragmentShader: OUTPUT_FS, depthTest: false, depthWrite: false, blending: THREE.NoBlending,
       uniforms: {
@@ -373,6 +420,8 @@ class HighStack {
     this.bloom.setSize(w, h);
     this.gtao.setSize(Math.max(1, w >> 1), Math.max(1, h >> 1));
     this.smaa.setSize(w, h);
+    this.smaaRT.setSize(w, h);
+    (this.sharpen.uniforms.srcTexel.value as THREE.Vector2).set(1 / w, 1 / h);
     (this.output.uniforms.resolution.value as THREE.Vector2).set(w, h);
   }
 
@@ -401,7 +450,16 @@ class HighStack {
       u.dofMaxPx.value = this.dof * 3.6 * (this.h / 800);
       renderer.setRenderTarget(this.ldrRT);
       this.quad.render(renderer);
-      this.smaa.render(renderer, null as unknown as THREE.WebGLRenderTarget, this.ldrRT, 0, false);
+      // SMAA into its own target, then the sharpening pass to the screen (or SMAA straight to the screen when sharpening is off).
+      const sharp = sharpenEnabled();
+      this.smaa.renderToScreen = !sharp;
+      this.smaa.render(renderer, this.smaaRT, this.ldrRT, 0, false);
+      if (sharp) {
+        let dpr = 1; try { dpr = window.devicePixelRatio || 1; } catch { /* no window */ }
+        this.sharpen.uniforms.amount.value = sharpenAmount(renderer.getPixelRatio(), dpr);
+        renderer.setRenderTarget(null);
+        this.sharpenQuad.render(renderer);
+      }
     } finally {
       renderer.autoClear = autoClear;
       renderer.setRenderTarget(null);
@@ -415,6 +473,9 @@ class HighStack {
     this.bloom.dispose();
     this.gtao.dispose();
     this.smaa.dispose();
+    this.smaaRT.dispose();
+    this.sharpen.dispose();
+    this.sharpenQuad.dispose();
     this.output.dispose();
     this.quad.dispose();
   }
@@ -581,6 +642,8 @@ export interface PostFxDeps {
   quality: { onChange(fn: (preset: unknown, q: Quality) => void): void };
   /** Camera rig focus point (your ship at sea, the captain in the lobby). */
   focus: () => THREE.Vector3;
+  /** Runs right before the scene is drawn (inside the post pipeline, with the draw's own render target set): used by the shader warm-up. */
+  beforeScene?: () => void;
   /** Effect delay (ms) so camera jolts land with the visible muzzle flash / hit. */
   delayMs: () => number;
   /** Cutscene look for this frame, and whether combat camera shake should be suspended while one plays. */
@@ -619,7 +682,7 @@ export function installPostFx(d: PostFxDeps): PostFx {
     camFx.update(now, dt);
     if (!cut.active) camFx.apply(c, focus);
     try {
-      post.render(() => original(s, c), c, { lobby: store.mode === 'lobby', focus, time: (now - start) / 1000, shard: cut.shard, ripple: cut.ripple });
+      post.render(() => { d.beforeScene?.(); original(s, c); }, c, { lobby: store.mode === 'lobby', focus, time: (now - start) / 1000, shard: cut.shard, ripple: cut.ripple });
     } finally {
       camFx.restore(c);
       inside = false;

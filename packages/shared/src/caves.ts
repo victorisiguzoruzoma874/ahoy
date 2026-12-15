@@ -53,6 +53,8 @@ interface CaveSpec {
 /** The one place the first weapon lies: the deepest nook of Tidewatch Hollow on Saltborn Cay (where the trainer lives). */
 export const SWORD_CAVE_ID = 'saltborn_cay.dune_cave';
 export const SWORD_CONTAINER_ID = 'cave_sword';
+/** The sword each of four caves hides in its treasure chest (combat/found-weapons.ts, source 'cave'): the better the cave, the better the blade. */
+export const CAVE_WEAPON_CHESTS: Readonly<Record<string, string>> = { smugglers_grotto: 'boreas', echo_hollow: 'lions_roar', whisper_cave: 'freedom_sworn', drowned_vault: 'prototype_rancour' };
 
 const SPECS: Record<string, CaveSpec[]> = {
   saltborn_cay: [
@@ -585,7 +587,9 @@ function buildCave(def: IslandDef, spec: CaveSpec, si: number, site: Site, slot:
     if (!tier) return;
     const ni = i === 0 ? tpl.treasure[0]! : tpl.treasure[1]!;
     const p = wallSpot(ni, i + 1);
-    const { loot, gold } = lootFor(tier, i + si);
+    const { loot: baseLoot, gold } = lootFor(tier, i + si);
+    const sword = tier === 'rich' ? CAVE_WEAPON_CHESTS[id.split('.')[1] ?? ''] : undefined;
+    const loot = sword ? [{ item: sword, qty: 1 }, ...baseLoot] : baseLoot;
     cave.containers.push({
       id: `cavec_${id}_${i}`, kind: tier === 'rich' ? 'chest' : i % 2 ? 'barrel' : 'crate', zone: id, x: p.x, z: p.z,
       label: tier === 'rich' ? 'Weathered treasure chest' : 'Old wooden crate', loot, gold, cave: id, tier,

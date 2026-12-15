@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { WEAPON_FAMILIES, WEAPON_TIERS, weaponId } from '../mod/contract.js';
+import { FOUND_WEAPONS, WEAPON_FAMILIES, WEAPON_TIERS, weaponId } from '../mod/contract.js';
 import { FISTS, FISTS_ID, weaponDef as lookupDef, NON_DAMAGE_STATS, WEAPONS, validateWeapon, validateWeaponTable, weaponsOfFamily } from './weapons.js';
 
 describe('weapon table', () => {
   it('has 12 tiered weapons plus the Old Rusty Sword and the Old Rifle, all valid', () => {
-    expect(Object.keys(WEAPONS)).toHaveLength(14);
+    expect(Object.keys(WEAPONS)).toHaveLength(12 + FOUND_WEAPONS.length);
     expect(WEAPONS.old_rusty_sword).toMatchObject({ kind: 'melee', family: 'sword', comboLength: 1, blockStaminaCost: 8, parryWindowSec: 0.1, riposteMult: 1.1 });
     expect(WEAPONS.old_rifle).toMatchObject({ kind: 'ranged', family: 'rifle', damage: 55, attackInterval: 1.4, reach: 40, magazine: 1, reloadSec: 3.8, ammoItem: 'ammo_pistol' });
     expect(WEAPONS.old_rifle.damage).toBeGreaterThan(WEAPONS.deagle_t1.damage);

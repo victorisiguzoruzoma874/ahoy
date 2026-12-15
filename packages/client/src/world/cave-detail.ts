@@ -27,6 +27,7 @@ export const DETAIL_CAPS: Record<Quality, DetailCaps> = {
 /** Total walkable length of the cave's passages, and from it a budget factor (small crevices get fewer things, Hushwater more). */
 export function detailScale(c: CaveDef): number {
   let len = 0; for (const [a, b] of c.edges) len += Math.hypot(c.nodes[b]!.x - c.nodes[a]!.x, c.nodes[b]!.z - c.nodes[a]!.z);
+  if (c.arena) len *= 1.6;   // boss caves are one wide route (halls 14-34 m across, no side branches), so their length alone undercounts the floor and walls to dress
   return THREE.MathUtils.clamp(len / 200, 0.4, 2.4);   // (the caves are about twice as long as they were, so the per-metre density stays the same)
 }
 const cap = (n: number, k: number): number => (n === 0 ? 0 : Math.max(1, Math.round(n * k)));

@@ -17,6 +17,7 @@ import { getOnFoot } from './onfoot';
 import { stanceCanFight, stanceNote, type CombatStance } from './combat-context';
 import { fightView, fightLabelWithKey } from './fight-button';
 import { SlashFx } from './slash-fx';
+import { MuzzleFx } from './muzzle-fx';
 import { registerContextAction } from '../ui/context-actions';
 
 export interface InstallOpts {
@@ -70,6 +71,10 @@ export function installCombatClient(o: InstallOpts): InstalledCombat {
   const slash = new SlashFx(o.quality);
   client.enemies.group.add(slash.group);
   client.onAttackClip = (ch, w, combo, clip) => slash.start(ch, w, combo, clip);
+  // Muzzle flash, sparks, smoke and a tracer for every gun shot (the local player's and remote players').
+  const muzzle = new MuzzleFx(o.quality);
+  client.enemies.group.add(muzzle.group);
+  client.onShot = (ch, w) => muzzle.fire(ch, w);
   client.controller.setToggleEquipment(() => o.toggleEquipment?.());
   const c = client.controller;
   const weapon = () => (c.weapon ? weaponDef(c.weapon) ?? null : null);
@@ -102,12 +107,12 @@ export function installCombatClient(o: InstallOpts): InstalledCombat {
   win?.addEventListener('mousedown', pdown as EventListener); win?.addEventListener('mouseup', pup as EventListener); win?.addEventListener('contextmenu', ctx); win?.addEventListener('blur', blur);
   return {
     client, stance,
-    update(dt, t) { client.update(dt, t); slash.update(dt); },
+    update(dt, t) { client.update(dt, t); slash.update(dt); muzzle.update(dt); },
     dispose() {
       for (const off of offs) off();
       win?.removeEventListener('keydown', down as EventListener, { capture: true }); win?.removeEventListener('keyup', up as EventListener);
       win?.removeEventListener('mousedown', pdown as EventListener); win?.removeEventListener('mouseup', pup as EventListener); win?.removeEventListener('contextmenu', ctx); win?.removeEventListener('blur', blur);
-      client.onAttackClip = undefined; client.enemies.group.remove(slash.group); slash.dispose();
+      client.onAttackClip = undefined; client.onShot = undefined; client.enemies.group.remove(slash.group); slash.dispose(); muzzle.dispose();
       client.dispose();
     },
   };
